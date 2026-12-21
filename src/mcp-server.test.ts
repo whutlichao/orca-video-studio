@@ -1,6 +1,7 @@
-// Tests for the worker MCP HTTP server (Spec §4.6.3, M3-1): JSON-RPC 2.0 handling, graceful
-// stop(), EADDRINUSE -> port_conflict with { port, pid, command, hint }, macOS/Linux lsof and
-// Windows netstat/tasklist parsing, and a static guard ensuring no kill/taskkill calls exist.
+// Tests for the worker MCP HTTP server (Spec §4.6.3, M3-1 & M3-2): JSON-RPC 2.0 handling over
+// the shared tool table and resources, graceful stop(), EADDRINUSE -> port_conflict with
+// { port, pid, command, hint }, macOS/Linux lsof and Windows netstat/tasklist parsing, and a
+// static guard ensuring no kill/taskkill calls exist.
 import { readFileSync } from 'node:fs'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import { dirname, join } from 'node:path'
@@ -89,7 +90,7 @@ test('serves initialize, ping, tools/list, notifications, parse error and unknow
       id: 1,
       result: {
         protocolVersion: '2025-06-18',
-        capabilities: { tools: {} },
+        capabilities: { tools: {}, resources: {} },
         serverInfo: { name: 'video-studio', version: '0.1.0' }
       }
     })
@@ -100,7 +101,18 @@ test('serves initialize, ping, tools/list, notifications, parse error and unknow
 
     const tools = await postMcp(started.port, JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list' }))
     assert.equal(tools.statusCode, 200)
-    assert.deepEqual(JSON.parse(tools.body), { jsonrpc: '2.0', id: 3, result: { tools: [] } })
+    const toolsPayload = JSON.parse(tools.body) as {
+      jsonrpc: string
+      id: number
+      result: { tools: Array<{ name: string; inputSchema: { type: string }; annotations: unknown }> }
+    }
+    assert.equal(toolsPayload.id, 3)
+    assert.equal(toolsPayload.result.tools.length, 20)
+    assert.equal(toolsPayload.result.tools[0].name, 'video.episode.list')
+    for (const tool of toolsPayload.result.tools) {
+      assert.equal(tool.inputSchema.type, 'object')
+      assert.ok(tool.annotations !== undefined && tool.annotations !== null, `annotations on ${tool.name}`)
+    }
 
     const notification = await postMcp(started.port, JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }))
     assert.equal(notification.statusCode, 204)
@@ -124,6 +136,98 @@ test('serves initialize, ping, tools/list, notifications, parse error and unknow
   }
 
   assert.equal(mcp.status().state, 'stopped')
+})
+
+test('serves tools/call, resources/list, resources/templates/list and resources/read on POST /mcp', async () => {
+  const mcp = createMcpServer({ port: 0, name: 'video-studio', version: '0.1.0' })
+  const started = await mcp.start()
+  assert.equal(started.state, 'listening')
+  if (started.state !== 'listening') return
+
+  try {
+    const queueCall = await postMcp(
+      started.port,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'tools/call',
+        params: { name: 'video.queue.status', arguments: {} }
+      })
+    )
+    assert.equal(queueCall.statusCode, 200)
+    const queuePayload = JSON.parse(queueCall.body) as {
+      result: { isError: boolean; content: Array<{ type: string; text: string }> }
+    }
+    assert.equal(queuePayload.result.isError, false)
+    const parsedQueue = JSON.parse(queuePayload.result.content[0].text) as { reading?: unknown }
+    assert.ok(parsedQueue.reading !== undefined && parsedQueue.reading !== null, 'reading present')
+
+    const unknownTool = await postMcp(
+      started.port,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: { name: 'video.nope.nope', arguments: {} }
+      })
+    )
+    assert.equal(unknownTool.statusCode, 200)
+    assert.equal(JSON.parse(unknownTool.body).error.code, -32602)
+
+    const resources = await postMcp(started.port, JSON.stringify({ jsonrpc: '2.0', id: 12, method: 'resources/list' }))
+    assert.equal(resources.statusCode, 200)
+    const resourcesPayload = JSON.parse(resources.body) as {
+      result: { resources: Array<{ uri: string }> }
+    }
+    assert.equal(resourcesPayload.result.resources.length, 5)
+    assert.ok(
+      resourcesPayload.result.resources.some((item) => item.uri === 'video://guide/workflow'),
+      'resources/list includes video://guide/workflow'
+    )
+
+    const templates = await postMcp(
+      started.port,
+      JSON.stringify({ jsonrpc: '2.0', id: 13, method: 'resources/templates/list' })
+    )
+    assert.equal(templates.statusCode, 200)
+    const templatesPayload = JSON.parse(templates.body) as {
+      result: { resourceTemplates: Array<{ uriTemplate: string }> }
+    }
+    assert.equal(templatesPayload.result.resourceTemplates.length, 4)
+    for (const tpl of templatesPayload.result.resourceTemplates) {
+      assert.match(tpl.uriTemplate, /\{slug\}/)
+    }
+
+    const guide = await postMcp(
+      started.port,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 14,
+        method: 'resources/read',
+        params: { uri: 'video://guide/workflow' }
+      })
+    )
+    assert.equal(guide.statusCode, 200)
+    const guidePayload = JSON.parse(guide.body) as {
+      result: { contents: Array<{ uri: string; mimeType: string; text: string }> }
+    }
+    assert.equal(guidePayload.result.contents[0].mimeType, 'text/markdown')
+    assert.match(guidePayload.result.contents[0].text, /这是网，不是沙箱/)
+
+    const unknownResource = await postMcp(
+      started.port,
+      JSON.stringify({
+        jsonrpc: '2.0',
+        id: 15,
+        method: 'resources/read',
+        params: { uri: 'video://unknown/thing' }
+      })
+    )
+    assert.equal(unknownResource.statusCode, 200)
+    assert.equal(JSON.parse(unknownResource.body).error.code, -32602)
+  } finally {
+    await mcp.stop()
+  }
 })
 
 test('stop() releases the bound port so another server can listen on it', async () => {
