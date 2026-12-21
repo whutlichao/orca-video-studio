@@ -1,5 +1,6 @@
 // Tests for the MCP stdio entry: forwards stdio <-> HTTP when the worker listener responds,
-// and falls back to degraded mode (c) with a clear stderr message when unreachable.
+// and falls back to degraded mode (c) serving the shared tool table and resources in-process
+// with a clear stderr message when unreachable.
 import { spawn } from 'node:child_process'
 import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
@@ -119,7 +120,7 @@ function startFailingWorker() {
   })
 }
 
-test('answers the handshake and offers an empty tool list in degraded fallback mode', async () => {
+test('answers the handshake and offers the 20 shared tools in degraded fallback mode', async () => {
   const { replies, stderr } = await converse(
     [
       {
@@ -146,8 +147,34 @@ test('answers the handshake and offers an empty tool list in degraded fallback m
   assert.equal(initialized.result.protocolVersion, '2025-06-18')
   assert.equal(initialized.result.serverInfo.name, 'video-studio')
   assert.match(initialized.result.serverInfo.version, /^\d+\.\d+\.\d+$/)
-  assert.deepEqual(initialized.result.capabilities, { tools: {} })
-  assert.deepEqual(tools, { jsonrpc: '2.0', id: 2, result: { tools: [] } })
+  assert.deepEqual(initialized.result.capabilities, { tools: {}, resources: {} })
+  assert.equal(tools.id, 2)
+  assert.equal(tools.result.tools.length, 20)
+  assert.equal(tools.result.tools[0].name, 'video.episode.list')
+  assert.match(stderr, /运行在降级模式/)
+})
+
+test('answers tools/call, resources/list and resources/read in degraded fallback mode', async () => {
+  const { replies, stderr } = await converse(
+    [
+      { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'video.queue.status', arguments: {} } },
+      { jsonrpc: '2.0', id: 6, method: 'resources/list' },
+      { jsonrpc: '2.0', id: 7, method: 'resources/read', params: { uri: 'video://guide/workflow' } }
+    ],
+    { ORCA_VIDEO_STUDIO_MCP_PORT: '1' }
+  )
+
+  assert.equal(replies.length, 3)
+  const [queueCall, resourcesList, guideRead] = replies
+  assert.equal(queueCall.id, 5)
+  assert.equal(queueCall.result.isError, false)
+  assert.equal(JSON.parse(queueCall.result.content[0].text).ok, true)
+
+  assert.equal(resourcesList.id, 6)
+  assert.equal(resourcesList.result.resources.length, 5)
+
+  assert.equal(guideRead.id, 7)
+  assert.match(guideRead.result.contents[0].text, /这是网，不是沙箱/)
   assert.match(stderr, /运行在降级模式/)
 })
 
@@ -160,7 +187,7 @@ test('answers ping, as an MCP client may ask at any time', async () => {
   assert.match(stderr, /运行在降级模式/)
 })
 
-test('calls no tool by name: the tool table arrives with M3-2', async () => {
+test('returns -32601 when a tool name is called directly as a JSON-RPC method', async () => {
   const { replies } = await converse(
     [{ jsonrpc: '2.0', id: 3, method: 'video.episode.list' }],
     { ORCA_VIDEO_STUDIO_MCP_PORT: '1' }

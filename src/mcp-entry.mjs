@@ -3,11 +3,22 @@
 // Normal mode: probes POST to the worker's 127.0.0.1:4739 /mcp endpoint (overridable via
 // ORCA_VIDEO_STUDIO_MCP_URL or ORCA_VIDEO_STUDIO_MCP_PORT) and forwards stdio <-> HTTP when
 // reachable.
-// Fallback mode (c): if unreachable, serves minimal initialize / ping / tools/list in-process
-// and explains on stderr that it is running in degraded mode.
+// Fallback mode (c): if unreachable, serves the same tool table and resources from
+// `src/mcp-tools.ts` in-process and explains on stderr that it is running in degraded mode.
 import { readFileSync } from 'node:fs'
 import http from 'node:http'
 import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import {
+  callTool,
+  listResources,
+  listTools,
+  mcpResourceContents,
+  mcpToolCallResult,
+  memoryToolStorage,
+  MCP_RESOURCE_TEMPLATES,
+  readResource
+} from './mcp-tools.ts'
 
 // Name and version come from the manifest, so the server cannot drift from the plugin it ships
 // in. This file's own URL, not the working directory, decides where the manifest is.
@@ -19,12 +30,25 @@ const DEFAULT_PORT = 4739
 const DEFAULT_PATH = '/mcp'
 const PARSE_ERROR = -32700
 const METHOD_NOT_FOUND = -32601
+const INVALID_PARAMS = -32602
 const INTERNAL_ERROR = -32603
 /** What the server answers when the client names no protocol version. */
 const FALLBACK_PROTOCOL_VERSION = '2025-06-18'
 const DEGRADED_MESSAGE = '运行在降级模式：MCP 由外部入口提供，worker 只做 UI 桥'
 const PROBE_TIMEOUT_MS = 1000
 const FORWARD_TIMEOUT_MS = 10000
+
+const context = {
+  storage: memoryToolStorage(),
+  root: process.env.ORCA_VIDEO_STUDIO_ROOT ?? null,
+  pluginDir: fileURLToPath(new URL('..', import.meta.url)),
+  queue: null
+}
+
+function argsObject(value) {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  return value
+}
 
 function resolveTargetUrl() {
   const explicit = process.env.ORCA_VIDEO_STUDIO_MCP_URL
@@ -110,7 +134,7 @@ async function detectMode() {
   return mode
 }
 
-function handleFallback(message) {
+async function handleFallback(message) {
   // Notifications carry no id and are answered with nothing.
   if (message.id === undefined) return
 
@@ -121,7 +145,7 @@ function handleFallback(message) {
         id: message.id,
         result: {
           protocolVersion: typeof requested === 'string' ? requested : FALLBACK_PROTOCOL_VERSION,
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: { name: manifest.id, version: manifest.version }
         }
       })
@@ -131,8 +155,40 @@ function handleFallback(message) {
       reply({ id: message.id, result: {} })
       return
     case 'tools/list':
-      reply({ id: message.id, result: { tools: [] } })
+      reply({ id: message.id, result: { tools: listTools() } })
       return
+    case 'tools/call': {
+      if (typeof message.params?.name !== 'string') {
+        fail(message.id, INVALID_PARAMS, 'tools/call needs a tool name.')
+        return
+      }
+      const answer = await callTool(message.params.name, argsObject(message.params?.arguments), context)
+      if (answer.ok === false && answer.error.code === 'tool-unknown') {
+        fail(message.id, INVALID_PARAMS, answer.error.message)
+        return
+      }
+      reply({ id: message.id, result: mcpToolCallResult(answer) })
+      return
+    }
+    case 'resources/list':
+      reply({ id: message.id, result: { resources: listResources() } })
+      return
+    case 'resources/templates/list':
+      reply({ id: message.id, result: { resourceTemplates: MCP_RESOURCE_TEMPLATES } })
+      return
+    case 'resources/read': {
+      if (typeof message.params?.uri !== 'string') {
+        fail(message.id, INVALID_PARAMS, 'resources/read needs a resource uri.')
+        return
+      }
+      const answer = await readResource(message.params.uri, context)
+      if (!answer.ok) {
+        fail(message.id, INVALID_PARAMS, answer.error.message)
+        return
+      }
+      reply({ id: message.id, result: mcpResourceContents(answer) })
+      return
+    }
     default:
       fail(message.id, METHOD_NOT_FOUND, `Method not found: ${message.method}`)
   }
@@ -176,7 +232,7 @@ async function handleLine(line) {
     }
   }
 
-  handleFallback(message)
+  await handleFallback(message)
 }
 
 let queue = Promise.resolve()
