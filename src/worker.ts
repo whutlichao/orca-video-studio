@@ -4,6 +4,7 @@
 // which console Tab a person left open, and answers the console's liveness question.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { adoptEpisode, claimArtifacts } from './adopt.ts'
+import { readAcceptance, recordAcceptance, signReviewItem } from './acceptance.ts'
 import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
 import { correctIndex, listIndex, scanIndex } from './index.ts'
 import { planPort, probePort, runPort, startRunner } from './ports.ts'
@@ -156,6 +157,17 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
   orca.panels.handle('queue.recover', async ({ jobId }) => currentQueue().recover({ jobId }))
   orca.panels.handle('queue.cancel', async ({ jobId }) => currentQueue().cancel({ jobId }))
+
+  // The dual-track Acceptance (Spec §4.10, T5): judged from the Episode's own reading document
+  // against the Preset's `gates/` file, and signed into this plugin's storage. Reading costs no
+  // write; rerunning records the conclusion; signing is the person's half and nothing else's.
+  // A panel's `plugin.request('acceptance.get')` arrives as `null`, not as `{}`: the console names
+  // no folder, so the worker answers for the one the index remembers.
+  orca.panels.handle('acceptance.get', async (input) => readAcceptance(input?.dir, orca.storage))
+  orca.panels.handle('acceptance.judge', async (input) => recordAcceptance(input?.dir, orca.storage))
+  orca.panels.handle('acceptance.sign', async (input) =>
+    signReviewItem(input?.dir, input?.item ?? '', input?.signed === true, orca.storage)
+  )
 }
 
 /** The queue this worker start owns; a request before `activate` is a bug, not a queue. */

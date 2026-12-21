@@ -1,6 +1,7 @@
 // The console <-> worker contract, declared once: src/worker.ts answers it and src/console.js
 // asks for it. Names not declared here carry JSON instead of a typed shape.
 import type { AdoptAnswer, AdoptInput, ClaimArtifactsAnswer, ClaimArtifactsInput } from './adopt.ts'
+import type { AcceptanceAnswer, AcceptanceSignAnswer } from './acceptance.ts'
 import type { DescriptorMigrateAnswer, DescriptorReadAnswer, DescriptorWriteAnswer } from './descriptor.ts'
 import type { IndexCorrectAnswer, IndexKind, IndexListAnswer, IndexScanAnswer } from './index.ts'
 import type {
@@ -275,6 +276,35 @@ declare module 'orca' {
      * as `failed{kind:"cancelled"}` so the descriptor never keeps claiming work nobody watches.
      */
     'queue.cancel': { input: { jobId: string }; output: QueueCancelAnswer }
+
+    /**
+     * One Episode's Acceptance (Spec §4.10, T5): the six machine Gates judged against the Preset's
+     * own `gates/` file, each with its threshold, its reading and the room left, plus the human
+     * review items and whether a person has signed them. Costs no write, so the Tab asks on every
+     * open; `dir` may be left out, and then the remembered index's first Episode answers, which is
+     * how the console names no path. A machine track that is all green is still not `passed` until
+     * every review item is signed — that door is the ticket's hard criterion.
+     */
+    'acceptance.get': { input: { dir?: string }; output: AcceptanceAnswer }
+
+    /**
+     * The Tab's 重跑 Gate: the same judgment as `acceptance.get`, and then the conclusion is
+     * recorded in this plugin's storage (`storage:own`), which is the only place a conclusion may
+     * live — the Episode folder is a snapshot this plugin reads, and a cleanup must not take the
+     * record with it. ADR-0002: the key names the domain, never the install source.
+     */
+    'acceptance.judge': { input: { dir?: string }; output: AcceptanceAnswer }
+
+    /**
+     * Signs or unsigns one human review item (Spec §4.10's 标记已复核), in this plugin's storage
+     * only. The machine stamps the time; an item the Preset does not declare is refused with
+     * `review-item-unknown` rather than remembered, because a signature nothing reads is a lie
+     * about the Acceptance.
+     */
+    'acceptance.sign': {
+      input: { dir?: string; item: string; signed?: boolean }
+      output: AcceptanceSignAnswer
+    }
   }
 
   /** What the worker pushes to open consoles; the status bar item's command is the only sender. */

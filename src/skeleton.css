@@ -47,9 +47,12 @@ body {
   color: var(--orca-muted-foreground);
 }
 
-/* The two small buttons of the page: the header's Refresh and a Job's actions share one shape. */
+/* The small buttons of the page: the header's Refresh, a Job's actions, a review item's Signature
+   and the Acceptance panel's two actions share one shape. */
 .refresh,
-.job-action {
+.job-action,
+.review-action,
+.action {
   font: inherit;
   font-size: 11px;
   color: var(--orca-secondary-foreground);
@@ -65,13 +68,17 @@ body {
 }
 
 .refresh:hover,
-.job-action:hover {
+.job-action:hover,
+.review-action:hover,
+.action:hover {
   color: var(--orca-accent-foreground);
   background: var(--orca-accent);
 }
 
 .refresh:focus-visible,
-.job-action:focus-visible {
+.job-action:focus-visible,
+.review-action:focus-visible,
+.action:focus-visible {
   outline: 2px solid var(--orca-ring);
   outline-offset: 1px;
 }
@@ -362,4 +369,203 @@ body {
   font-size: 11px;
   color: var(--orca-muted-foreground);
   overflow-wrap: break-word;
+}
+
+/* The Acceptance Tab (Spec §4.10): the same column discipline as the Queue, because a Gate row is
+   wider than 360px the moment anything in it refuses to wrap. The panel scrolls inside itself. */
+.panel[data-tab='acceptance'] {
+  align-items: stretch;
+}
+
+.acceptance-panel {
+  width: min(100%, 340px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+/* The empty state keeps the vertical centring of the other Tabs; once an Episode has an Acceptance
+   the live panel starts under the tabs, where a list belongs. */
+.acceptance-panel .empty {
+  margin: auto 0;
+}
+
+/* Same reason as the Queue Tab: `.empty` and `.acceptance` set their own display, so the hidden
+   attribute has to outrank them or an empty state draws under a live Acceptance. */
+.acceptance-panel [hidden] {
+  display: none;
+}
+
+.acceptance {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The conclusion leads, and its colour is the verdict's: a pass, a wait for a person, or a failure. */
+.verdict {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.verdict[data-verdict='passed'] {
+  color: var(--orca-primary);
+}
+
+.verdict[data-verdict='awaiting-review'] {
+  color: var(--orca-accent-foreground);
+}
+
+.verdict[data-verdict='failed'] {
+  color: var(--orca-destructive);
+}
+
+.reading,
+.gate-evidence,
+.frame-name,
+.acceptance-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.section-title {
+  margin: 2px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--orca-muted-foreground);
+}
+
+.gates,
+.review-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gate,
+.review-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--orca-border);
+  border-left-width: 3px;
+  border-radius: var(--orca-radius);
+  background: var(--orca-card);
+  color: var(--orca-card-foreground);
+  min-width: 0;
+}
+
+.gate[data-passed='true'] {
+  border-left-color: var(--orca-primary);
+}
+
+.gate[data-passed='false'] {
+  border-left-color: var(--orca-destructive);
+}
+
+.gate-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.gate-name {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.gate-state {
+  flex: none;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+}
+
+/* A check row is one sentence: "label · reading ≥ threshold (+room)". Long ones break, never clip. */
+.gate-check {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.gate-check[data-passed='false'] {
+  color: var(--orca-destructive);
+}
+
+.review-item {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  border-left-color: var(--orca-border);
+}
+
+.review-label {
+  flex: 1 1 12ch;
+  min-width: 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.review-action,
+.action {
+  padding: 2px 8px;
+}
+
+/* One frame per figure, wrapped onto as many rows as 360px needs; a picture never widens the column. */
+.frames {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.frame {
+  flex: 1 1 120px;
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.frame-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+}
+
+.frame-fallback {
+  margin: 0;
+  padding: 6px 8px;
+  border: 1px dashed var(--orca-border);
+  border-radius: var(--orca-radius);
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.acceptance-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
