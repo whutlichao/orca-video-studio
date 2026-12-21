@@ -3,6 +3,7 @@
 // storage. At M0 the worker owns no Episode data: it keeps the status bar item current, remembers
 // which console Tab a person left open, and answers the console's liveness question.
 import type { OrcaWorkerApi } from 'orca/worker'
+import { adoptEpisode, claimArtifacts } from './adopt.ts'
 import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
 import { correctIndex, listIndex, scanIndex } from './index.ts'
 import type { ConsoleTab } from './protocol.ts'
@@ -118,6 +119,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('stage.recover', async ({ dir, stage, runnerRecovers }) =>
     stageRecover(dir, { stage, runnerRecovers })
   )
+  // Spec §4.8.2: one Episode at a time, chosen by a person. The index's first look at `projects/`
+  // stays a read (ADR-0011), so this is the only request that brings an existing folder into the
+  // plugin's layout, and it is never called for the whole root.
+  orca.panels.handle('episode.adopt', async ({ dir, preset, slug, title, paths }) =>
+    adoptEpisode({ dir, preset, slug, title, paths })
+  )
+  // 认账 is a separate act with its own destructive default: `dryRun` unless a caller says false.
+  orca.panels.handle('episode.claimArtifacts', async ({ dir, dryRun }) => claimArtifacts({ dir, dryRun }))
 }
 
 export function deactivate(): void {
