@@ -1,8 +1,8 @@
 # R2 架构访谈：Orca 视频工作流插件（首版即开源通用）
 
-> **状态**：第 1 轮 5 题由 **Owner 逐题确认**（human-decided，全部采纳推荐方案）。第 2–4 轮共 11 题**未经 Owner 答复**：第 2 轮已真实发出（`msg_68ba8d448caa`）但 coordinator 停运；第 3–4 轮为避免把任务永久冻结在挂起的提问上而未发问。这 11 题由 worker 在 coordinator 两次书面授权（`msg_ae7350fca581`、`msg_c70617216da4`）下代裁，**逐条标注「代裁 · 待 Owner 复核」**。
-> 因此 frontier 已穷举、设计树无静默假设节点，但「Owner 确认达成共识」这一步**只完成了第 1 轮**。本文档按 provisional-settled 提交：内容可执行、结论可推翻，Owner 复核后即为 settled。
-> 第 1 轮提问经 `orca orchestration ask` 真实发出（消息 `msg_ae7350fca581`）；coordinator（`RUN_83BDD6F44CA9`）一度停运并书面授权代裁，随后 Owner 逐题答复（消息 `msg_4a7a2abdfdf0`），故第 1 轮以 human-decided 记录。第 2–4 轮的处理见 §4：第 2 轮已发出未获答复，第 3–4 轮未发问，均由 worker 代裁并标注待复核。
+> **状态**：第 1–4 轮共 16 题**全部由 Owner 复核确认**（human-decided）。第 1 轮经 `orchestration ask` 逐题答复（`msg_4a7a2abdfdf0`）；第 2–4 轮先由 worker 在 coordinator 授权下代裁（`msg_ae7350fca581`、`msg_c70617216da4`），其后 Owner 在事项卡片逐组复核并**全部接受**，标记统一转正（复核来源见 §1 与 §4）。
+> 因此 frontier 已穷举、设计树无静默假设节点，且「Owner 确认达成共识」已完成，本文档为 **settled** 版本：ADR-0001..0012 的技术结论即为定稿，后续变更走新 ADR。
+> 本轮为纯设计与文档：未编写插件业务源码，未修改 `chaoai-video-factory`、`.orca/bots/video-creator/projects/` 或任何 `deliveries/vN`，未进入 `ep-gemini-live-duplex-1` worktree。
 > 本轮为纯设计与文档：未编写插件业务源码，未修改 `chaoai-video-factory`、`.orca/bots/video-creator/projects/` 或任何 `deliveries/vN`，未进入 `ep-gemini-live-duplex-1` worktree。
 
 ## 0. skill 执行证据
@@ -25,7 +25,9 @@
 | --- | --- | --- |
 | Owner 已拍板 | P1 首版即开源通用；P2 审片台 M0→M4 节奏；P3 本地 MCP 开启；P4 新建独立插件仓库并收拢通用脚本；P5 先做仓库内架构访谈 | 直接采用，不再提问 |
 | **Owner 已确认（human-decided）** | 第 1 轮 Q1–Q5：身份与命名、能力最小集、版本下限、媒体桥双轨、长驻进程归属（见 §4 第 1 轮） | 已定，可直接落 ADR |
-| **代裁 · 待 Owner 复核** | 第 2 轮 Q6–Q9（已发出、未获答复）与第 3–4 轮 Q10–Q16（未发问）：核心接缝、执行与跨平台、agent 表面与数据边界 | 每题保留推荐与代价；Owner 复核后逐条转正 |
+| **Owner 已复核转正（human-decided）** | 第 2–4 轮 Q6–Q16：核心接缝、执行与跨平台、agent 表面与数据边界 | 复核来源：Owner 在事项卡片逐组复核并全部接受；原由 worker 受 coordinator 授权代裁 |
+
+**复核来源**：Owner 在事项卡片对 Q6–Q16 的裁定逐组复核并**全部接受**，据此授权转正文档、合并 main 并进入 R9 to-spec；唯一未单独指定项是 MIT 版权署名主体，保留在 §5.1 待确认。
 
 边界：凡涉及人类决策、凭证、第三方账号、付费服务、人工审批或不可逆 live 数据操作者，本轮**一律未代办**，而是留作未决（见 §5）。
 
@@ -169,7 +171,7 @@ base-uri 'none'; form-action 'none'
 
 ## 4. 访谈记录
 
-第 1 轮经 `orchestration ask` 真实发出（`msg_ae7350fca581`，含 5 题与每题推荐、代价），Owner 逐题确认（`msg_4a7a2abdfdf0`）。第 2 轮发出后（`msg_68ba8d448caa`，含 Q6–Q9）coordinator 停运，仅收到「Decide it yourself」（`msg_c70617216da4`）。第 3–4 轮不再发问：两次提问均以挂起告终，继续发问会使任务永久停在未答问题上，与「交出可执行的设计」直接冲突。因此 Q6–Q16 由 worker 代裁，每题保留推荐与代价，供 Owner 复核。
+第 1 轮经 `orchestration ask` 真实发出（`msg_ae7350fca581`，含 5 题与每题推荐、代价），Owner 逐题确认（`msg_4a7a2abdfdf0`）。第 2 轮发出后（`msg_68ba8d448caa`，含 Q6–Q9）coordinator 停运，仅收到「Decide it yourself」（`msg_c70617216da4`）；第 3–4 轮未再发问，理由是继续发问会让任务永久停在未答问题上。上述 11 题先由 worker 代裁并保留推荐与代价，其后 **Owner 在事项卡片逐组复核并全部接受**，故 Q6–Q16 的裁定状态统一转正为「Owner 已复核转正（human-decided）」。
 
 ### 第 1 轮 · frontier 1（身份 / 授权 / 分发 / 媒体桥 / 长驻进程）
 
@@ -219,7 +221,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：扩展名选项 `*.video.json` / `*.chaoai.json` / `*.episode.json`；描述符是内嵌全部物料还是只做索引；旧格式如何处理。
 
-**答复**：提问已发出（`msg_68ba8d448caa`），未获答复。**裁定（代裁 · 待 Owner 复核）**：文件名 `episode.video.json`，只含 `schemaVersion` 与对其它产物的**相对路径引用**，不内嵌。选 `.video.json` 的直接理由是 F5 的编辑器优先级规则——`.json` 被 Orca 自己接管、永远只作为「可选视图」，而更长后缀（如 `.video.json`）不在该名单内、**默认可视化打开**；若用纯 `.json`，审片视图永远要用户手切。`*.chaoai.json` 只读不写：遇到即按别名加载并提示已弃用，迁移写入前必须先备份、绝不原地静默改写。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：文件名 `episode.video.json`，只含 `schemaVersion` 与对其它产物的**相对路径引用**，不内嵌。选 `.video.json` 的直接理由是 F5 的编辑器优先级规则——`.json` 被 Orca 自己接管、永远只作为「可选视图」，而更长后缀（如 `.video.json`）不在该名单内、**默认可视化打开**；若用纯 `.json`，审片视图永远要用户手切。`*.chaoai.json` 只读不写：遇到即按别名加载并提示已弃用，迁移写入前必须先备份、绝不原地静默改写。
 
 → ADR-0003
 
@@ -227,7 +229,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：四态够不够；`stale` 与 `blocked` 是否要独立；断点续跑如何判定。
 
-**答复**：提问已发出（`msg_68ba8d448caa`），未获答复。**裁定（代裁 · 待 Owner 复核）**：七态 `pending`/`running`/`succeeded`/`failed`/`blocked`/`stale`/`skipped`，只有 `running` 非终态。`blocked` 专指等人（如等 Owner 审片），`failed` 专指有错要修——若合并，重试逻辑会去修一个并不存在的错。`stale` 指曾经成功但输入指纹已变，保留「上次可用结果 + 它已过期」两条信息，而不是直接回退 `pending` 丢掉后者。指纹 = 输入文件内容哈希 + Provider 版本 + Preset 版本 + 相关设置规范化快照。上游由 `succeeded` 转 `running` 时，下游一律降 `stale`。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：七态 `pending`/`running`/`succeeded`/`failed`/`blocked`/`stale`/`skipped`，只有 `running` 非终态。`blocked` 专指等人（如等 Owner 审片），`failed` 专指有错要修——若合并，重试逻辑会去修一个并不存在的错。`stale` 指曾经成功但输入指纹已变，保留「上次可用结果 + 它已过期」两条信息，而不是直接回退 `pending` 丢掉后者。指纹 = 输入文件内容哈希 + Provider 版本 + Preset 版本 + 相关设置规范化快照。上游由 `succeeded` 转 `running` 时，下游一律降 `stale`。
 
 → ADR-0004
 
@@ -235,7 +237,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：九个端口（`script`/`tts`/`avatar-gpu`/`render`/`audio-mix`/`qa`/`review-desk`/`delivery`/`hygiene`）是否合适；接口多大。
 
-**答复**：提问已发出（`msg_68ba8d448caa`），未获答复。**裁定（代裁 · 待 Owner 复核）**：采纳这九个端口，每个接口只三件事——`probe()` 报可用性与不可用原因、`plan()` 把输入变成若干 Job、`run()` 执行一个 Job 并交出 Stage Run。这是本轮最重要的 deep-module 决定：接口窄到只有三个动词，而背后藏着 provider 选择、重试、超时、货币/配额与产物命名。九个端口按能力而非按供应商命名，因此换供应商不破坏契约。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：采纳这九个端口，每个接口只三件事——`probe()` 报可用性与不可用原因、`plan()` 把输入变成若干 Job、`run()` 执行一个 Job 并交出 Stage Run。这是本轮最重要的 deep-module 决定：接口窄到只有三个动词，而背后藏着 provider 选择、重试、超时、货币/配额与产物命名。九个端口按能力而非按供应商命名，因此换供应商不破坏契约。
 
 → ADR-0005
 
@@ -243,7 +245,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：Preset 是插件内的配置段，还是独立目录包；ChaoAI V3 落在哪里；第三方预设如何装。
 
-**答复**：提问已发出（`msg_68ba8d448caa`），未获答复。**裁定（代裁 · 待 Owner 复核）**：Preset 是独立目录包——`preset.json`（id、version、兼容区间、Provider 绑定、Gate 阈值、模板引用）、`theme.json`、`templates/`、`gates/`；从设置里声明的预设目录发现，第三方不必 fork 插件。ChaoAI V3 为 `presets/chaoai-v3/`：暖曜工作室风令牌、`kit-chaoai-v3.js`、`FULL_STAGE`/`BADGE_BR`/`BADGE_TR` 双态机位、F 型避让、A1–A6 阈值、开场与收尾文案规范全部进包。关键边界：Provider 写进 Preset 会让两家预设各抄一份「本地 ffmpeg 混音」，所以 Provider 是实现、Preset 只做绑定与阈值。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：Preset 是独立目录包——`preset.json`（id、version、兼容区间、Provider 绑定、Gate 阈值、模板引用）、`theme.json`、`templates/`、`gates/`；从设置里声明的预设目录发现，第三方不必 fork 插件。ChaoAI V3 为 `presets/chaoai-v3/`：暖曜工作室风令牌、`kit-chaoai-v3.js`、`FULL_STAGE`/`BADGE_BR`/`BADGE_TR` 双态机位、F 型避让、A1–A6 阈值、开场与收尾文案规范全部进包。关键边界：Provider 写进 Preset 会让两家预设各抄一份「本地 ffmpeg 混音」，所以 Provider 是实现、Preset 只做绑定与阈值。
 
 → ADR-0005、ADR-0001
 
@@ -253,7 +255,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：哪些散落脚本迁入插件仓库、哪些参数化逻辑抽成通用 CLI、如何避免硬编码路径且不惊动活跃 worktree。
 
-**答复**：未发问（两次提问均因 coordinator 停运而未获答复，继续发问会使任务永久挂起）。**裁定（代裁 · 待 Owner 复核）**：迁入插件的是**与预设无关的骨架**——`verify_v3_delivery.py` 拆出的通用判定（文件存在性、ffprobe 规格、R128 响度与真峰、帧差扫描）、`scaffold_v3_project.py` 的通用脚手架、`mix.py` 的响度核算、`make_v3_transition_sheet.py` 的排版内核。留在原仓库的是引擎本体与预设资产：`render.mjs`、`lib/*`、`review-desk/*`、`chaipian/`、`handbook/`、`brand/`。ChaoAI 阈值随 Preset 走。插件对外部引擎只走已存在的命令行契约（`render.mjs --page --from --to --fps --workers --out`；`rv.cjs init|list|claim|show|reply|rerender`），**不 import 其内部实现**。硬编码路径（`~/.orca/bots/video-creator/...`）改为参数或环境显式注入，默认按当前 workspace 推导。搬迁在独立分支与独立 worktree 完成，在产 worktree 一律只读。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：迁入插件的是**与预设无关的骨架**——`verify_v3_delivery.py` 拆出的通用判定（文件存在性、ffprobe 规格、R128 响度与真峰、帧差扫描）、`scaffold_v3_project.py` 的通用脚手架、`mix.py` 的响度核算、`make_v3_transition_sheet.py` 的排版内核。留在原仓库的是引擎本体与预设资产：`render.mjs`、`lib/*`、`review-desk/*`、`chaipian/`、`handbook/`、`brand/`。ChaoAI 阈值随 Preset 走。插件对外部引擎只走已存在的命令行契约（`render.mjs --page --from --to --fps --workers --out`；`rv.cjs init|list|claim|show|reply|rerender`），**不 import 其内部实现**。硬编码路径（`~/.orca/bots/video-creator/...`）改为参数或环境显式注入，默认按当前 workspace 推导。搬迁在独立分支与独立 worktree 完成，在产 worktree 一律只读。
 
 → ADR-0010
 
@@ -261,7 +263,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：`launchd` 适配层 vs 通用 Runner 接口；Windows/Linux 如何。
 
-**答复**：未发问（两次提问均因 coordinator 停运而未获答复，继续发问会使任务永久挂起）。**裁定（代裁 · 待 Owner 复核）**：Runner 作为 Port，接口 `start`/`poll`/`cancel`/`recover`。适配器三档：`inline`（worker 子进程，短任务）、`launchd`（macOS 重型长任务，`KeepAlive={SuccessfulExit:false}`、包装脚本先 `pgrep` 防重复）、`manual`（打印命令让用户自己跑，全平台兜底）。判据来自 §3.3 的生产事实：`setsid`/`nohup` 起的驱动会被回收，跨 run 只能靠 `launchd`；长 `time.sleep()` 会被静默吞掉，退避须 20s 分片 + 单调时钟截止并在单片超 300s 时 `os._exit(4)` 交给 `KeepAlive` 拉起。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：Runner 作为 Port，接口 `start`/`poll`/`cancel`/`recover`。适配器三档：`inline`（worker 子进程，短任务）、`launchd`（macOS 重型长任务，`KeepAlive={SuccessfulExit:false}`、包装脚本先 `pgrep` 防重复）、`manual`（打印命令让用户自己跑，全平台兜底）。判据来自 §3.3 的生产事实：`setsid`/`nohup` 起的驱动会被回收，跨 run 只能靠 `launchd`；长 `time.sleep()` 会被静默吞掉，退避须 20s 分片 + 单调时钟截止并在单片超 300s 时 `os._exit(4)` 交给 `KeepAlive` 拉起。
 
 → ADR-0006
 
@@ -269,7 +271,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：这些是写死在代码里、写进 Preset 阈值、还是用户设置。
 
-**答复**：未发问（两次提问均因 coordinator 停运而未获答复，继续发问会使任务永久挂起）。**裁定（代裁 · 待 Owner 复核）**：既不是硬编码也不是审美，而是**配置项 + Gate**。配置：`h3_idle_timeout`（默认 1800）、`h3_max_timeout`（默认 21600）、`proxy_fallback`（`proxy-first` / `direct-first`）、重试窗口上限（每时间窗最多探 1–2 次）。Gate：释放后必须核到 `Active assignments: 0` 与 `0.00/hr` 才算通过，孤儿判据为 `colab sessions` 显示 `[?]` 且 `sessions.json` 为空。代理策略：代理失败一次即切直连，A100 保留直连兜底。这些默认值来自生产事故记录，不是猜测，因此写进 Preset 的 `gates/` 与设置默认值而非代码常量。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：既不是硬编码也不是审美，而是**配置项 + Gate**。配置：`h3_idle_timeout`（默认 1800）、`h3_max_timeout`（默认 21600）、`proxy_fallback`（`proxy-first` / `direct-first`）、重试窗口上限（每时间窗最多探 1–2 次）。Gate：释放后必须核到 `Active assignments: 0` 与 `0.00/hr` 才算通过，孤儿判据为 `colab sessions` 显示 `[?]` 且 `sessions.json` 为空。代理策略：代理失败一次即切直连，A100 保留直连兜底。这些默认值来自生产事故记录，不是猜测，因此写进 Preset 的 `gates/` 与设置默认值而非代码常量。
 
 → ADR-0005、ADR-0009
 
@@ -279,7 +281,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：工具如何命名；只读信息用工具还是 Resource；`contributes.skills` 仍是保留位（F7）时流程指引放哪。
 
-**答复**：未发问（两次提问均因 coordinator 停运而未获答复，继续发问会使任务永久挂起）。**裁定（代裁 · 待 Owner 复核）**：工具命名 `video.<verb>.<noun>`（如 `video.episode.list`、`video.stage.run`、`video.review.pull`），前缀用于与用户自带 MCP server 共存；工具集合**镜像 Stage 状态机**而不按 Provider 暴露，否则每换供应商就要改工具表。只读信息走 MCP Resource：`video://episode/<slug>/{descriptor,status,notes}`。流程指引因 `skills` 为保留位，以 Resource `video://guide/workflow` 与 prompt 形式提供，不伪装成 skill；未来该位开放时内容原样迁成 skill，URI 保留为兼容别名。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：工具命名 `video.<verb>.<noun>`（如 `video.episode.list`、`video.stage.run`、`video.review.pull`），前缀用于与用户自带 MCP server 共存；工具集合**镜像 Stage 状态机**而不按 Provider 暴露，否则每换供应商就要改工具表。只读信息走 MCP Resource：`video://episode/<slug>/{descriptor,status,notes}`。流程指引因 `skills` 为保留位，以 Resource `video://guide/workflow` 与 prompt 形式提供，不伪装成 skill；未来该位开放时内容原样迁成 skill，URI 保留为兼容别名。
 
 → ADR-0012
 
@@ -287,7 +289,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：哪些红线不可关、哪些随 Preset 可关；`onError` 怎么配；干跑与端口冲突策略。
 
-**答复**：未发问（两次提问均因 coordinator 停运而未获答复，继续发问会使任务永久挂起）。**裁定（代裁 · 待 Owner 复核）**：**通用硬红线**编译进插件、不可关、以 `onError: "deny"` 声明（失败关闭）：拒绝任何对 `deliveries/vN/` 的写入或删除（交付不可变）、拒绝跨 workspace 写入、拒绝 `rm -rf /` 与 `rm -rf ~`、拒绝向已推送分支 `git push --force` 或 `reset --hard`。**Preset 规则**以数据给出、用户可关、默认 `onError: "pass"`。**软红线**只警告：按名字杀进程（`pkill` 会连带收掉 `run.sh` 并立刻释放刚拿到的 L4）、未核对 `0.00/hr` 就宣告「已释放」。三条实现约束因 F8 而定：hook 有 2 秒预算、超时即放行，所以必须先出判定再 `void` 发通知；`editor.save.before` 不拦自动保存，故红线必须同时在终端层生效；`agent.tool.before` 的 `{deny}` 依赖具体 agent，不能单选。破坏性 MCP 工具默认 `dryRun: true`；端口冲突显式报错并附占用者，不静默换端口（P3）。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：**通用硬红线**编译进插件、不可关、以 `onError: "deny"` 声明（失败关闭）：拒绝任何对 `deliveries/vN/` 的写入或删除（交付不可变）、拒绝跨 workspace 写入、拒绝 `rm -rf /` 与 `rm -rf ~`、拒绝向已推送分支 `git push --force` 或 `reset --hard`。**Preset 规则**以数据给出、用户可关、默认 `onError: "pass"`。**软红线**只警告：按名字杀进程（`pkill` 会连带收掉 `run.sh` 并立刻释放刚拿到的 L4）、未核对 `0.00/hr` 就宣告「已释放」。三条实现约束因 F8 而定：hook 有 2 秒预算、超时即放行，所以必须先出判定再 `void` 发通知；`editor.save.before` 不拦自动保存，故红线必须同时在终端层生效；`agent.tool.before` 的 `{deny}` 依赖具体 agent，不能单选。破坏性 MCP 工具默认 `dryRun: true`；端口冲突显式报错并附占用者，不静默换端口（P3）。
 
 → ADR-0009、ADR-0012
 
@@ -295,7 +297,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：首次接入如何发现既有项目；是否改造其目录；写入边界。
 
-**答复**：未发问（两次提问均因 coordinator 停运而未获答复，继续发问会使任务永久挂起）。**裁定（代裁 · 待 Owner 复核）**：首次接入只做**只读**扫描——先找 `episode.video.json`（及旧别名 `.chaoai.json`），找不到则按 `deliveries/vN/` 与 `copy_v*/script_v*` 的存在性启发式归类；索引存插件自己的存储，不写回项目目录。写入只有「采纳」（adopt）一条路径，且必须逐期显式触发、触碰既有文件前先备份；`deliveries/vN/` 任何情况下不改写。`.cache`、抽帧缓存一律不索引。启发式归类一定会错，因此界面必须把「这是猜的」标出来，不得伪装成事实。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：首次接入只做**只读**扫描——先找 `episode.video.json`（及旧别名 `.chaoai.json`），找不到则按 `deliveries/vN/` 与 `copy_v*/script_v*` 的存在性启发式归类；索引存插件自己的存储，不写回项目目录。写入只有「采纳」（adopt）一条路径，且必须逐期显式触发、触碰既有文件前先备份；`deliveries/vN/` 任何情况下不改写。`.cache`、抽帧缓存一律不索引。启发式归类一定会错，因此界面必须把「这是猜的」标出来，不得伪装成事实。
 
 → ADR-0011
 
@@ -303,7 +305,7 @@ base-uri 'none'; form-action 'none'
 
 **问**：自定义编辑器原生化后，外部写入与草稿冲突按什么合并；既有审片数据是否沿用。
 
-**答复**：未发问（两次提问均因 coordinator 停运而未获答复，继续发问会使任务永久挂起）。**裁定（代裁 · 待 Owner 复核）**：沿用既有形态——一条 Note 落在 `review/notes/<Nxxx>/`（原图 + 圈注图 + 文字），`state.json` 存镜头/版本/意见状态，`queue.jsonl` 记新意见；插件读写这些既有产物，不另立第二套。合并一律按标识不按下标：镜头按 Shot 的 `id`，意见按 Note 的 `id`。这与 F5 一致——编辑器帧没有路径也没有 FS 访问，只能靠 `orca.document.session()` 的 `merge(base, outside, mine)` 自行合并，不实现 `merge` 时外部写入会直接覆盖草稿。`N001` 一旦分配不复用，删除只标记不重排，否则按 id 合并的前提消失。
+**答复**：Owner 已复核转正（human-decided）。**裁定**：沿用既有形态——一条 Note 落在 `review/notes/<Nxxx>/`（原图 + 圈注图 + 文字），`state.json` 存镜头/版本/意见状态，`queue.jsonl` 记新意见；插件读写这些既有产物，不另立第二套。合并一律按标识不按下标：镜头按 Shot 的 `id`，意见按 Note 的 `id`。这与 F5 一致——编辑器帧没有路径也没有 FS 访问，只能靠 `orca.document.session()` 的 `merge(base, outside, mine)` 自行合并，不实现 `merge` 时外部写入会直接覆盖草稿。`N001` 一旦分配不复用，删除只标记不重排，否则按 id 合并的前提消失。
 
 → ADR-0008
 
@@ -319,13 +321,13 @@ base-uri 'none'; form-action 'none'
 | 面向 agent 的表面与红线 | Q13、Q14 | 已裁定 |
 | 既有数据边界 | Q15、Q16 | 已裁定 |
 
-frontier 已穷举：设计树的每个分支都访问过（身份与授权、分发、媒体桥与审片台、长驻进程与跨平台、核心接缝、脚本收拢、agent 表面与红线、既有数据边界），没有留作静默假设的节点。第 1 轮已获 Owner 确认；第 2–4 轮为代裁，**「共同理解」需 Owner 复核后才成立**。
+frontier 已穷举：设计树的每个分支都访问过（身份与授权、分发、媒体桥与审片台、长驻进程与跨平台、核心接缝、脚本收拢、agent 表面与红线、既有数据边界），没有留作静默假设的节点。第 1 轮由 Owner 逐题确认；第 2–4 轮经 **Owner 逐组复核并全部接受**，因此「共同理解」成立，frontier 为空。
 
 ## 5. 未决与 Out-of-Scope
 
 ### 5.1 必须由人决定（本轮明确未代办）
 
-1. **是否接受第 2–4 轮 Q6–Q16 的 11 条代裁**，尤其是 Q6 的 `.video.json` 扩展名、Q9 的预设包边界与 Q14 的红线清单。
+1. **Q6–Q16 的 11 条裁定是否成立** —— **已解决**：Owner 已逐组复核并全部接受（见 §1「复核来源」）。
 2. **许可证主体**：MIT 与 `chaoai-video-factory` 一致，但开源主体署名（个人/组织）需 Owner 定。
 3. **catalog 发布**：F10 规定发布使用用户 GitHub 身份，属第三方账号操作，本轮未做。
 4. **`episode.video.json` 是否要成为对外稳定 schema**（一旦发布即契约），以及 schema 版本号策略。
