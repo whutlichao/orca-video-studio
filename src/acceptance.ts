@@ -432,7 +432,6 @@ export type AcceptanceSignAnswer =
   | { ok: true; item: string; signed: boolean }
   | { ok: false; error: AcceptanceRefusal }
 
-
 function refusal(code: AcceptanceErrorCode, message: string): { ok: false; error: AcceptanceRefusal } {
   return { ok: false, error: { code, message } }
 }
@@ -452,7 +451,7 @@ type Opened =
     }
   | { ok: false; error: AcceptanceRefusal }
 
-/** The settings a Episode uses to find its Acceptance documents, with Spec-shaped defaults. */
+/** The settings an Episode uses to find its Acceptance documents, with Spec-shaped defaults. */
 function pathSetting(settings: JsonObject, key: string, fallback: string): string {
   const value = settings[key]
   return filledString(value) ? value : fallback
@@ -508,11 +507,8 @@ function openEpisode(dir: string): Opened {
 }
 
 /** The reading document, or `null` when the Episode has none yet. */
-function readReadings(
-  opened: Extract<Opened, { ok: true }>,
-  settings: JsonObject
-): { ok: true; readings: ReadingsFile; path: string } | { ok: true; readings: null; path: string } | { ok: false; error: AcceptanceRefusal } {
-  const path = resolve(opened.dir, pathSetting(settings, 'acceptance.readings', 'qa/acceptance-readings.json'))
+function readReadings(opened: Extract<Opened, { ok: true }>): { ok: true; readings: ReadingsFile; path: string } | { ok: true; readings: null; path: string } | { ok: false; error: AcceptanceRefusal } {
+  const path = resolve(opened.dir, pathSetting(opened.settings, 'acceptance.readings', 'qa/acceptance-readings.json'))
   if (!existsSync(path)) return { ok: true, readings: null, path }
   let parsed: Parsed<{ readings: ReadingsFile }>
   try {
@@ -538,11 +534,11 @@ function mediaTypeOf(bytes: Uint8Array): 'image/png' | 'image/jpeg' | null {
  * HTML panel's `<img>` accepts them and a components panel's `Image` does not. Bounded on purpose
  * (D2 §3's budget) — a list of a whole Episode would put the panel's main thread under water.
  */
-function readFrames(opened: Extract<Opened, { ok: true }>, settings: JsonObject): {
+function readFrames(opened: Extract<Opened, { ok: true }>): {
   frames: AcceptanceFrame[]
   unreadable: { name: string; reason: string }[]
 } {
-  const folder = resolve(opened.dir, pathSetting(settings, 'acceptance.frames', 'qa/frames/'))
+  const folder = resolve(opened.dir, pathSetting(opened.settings, 'acceptance.frames', 'qa/frames/'))
   if (!existsSync(folder)) return { frames: [], unreadable: [] }
 
   const frames: AcceptanceFrame[] = []
@@ -550,13 +546,14 @@ function readFrames(opened: Extract<Opened, { ok: true }>, settings: JsonObject)
   for (const name of [...readdirSync(folder)].sort()) {
     if (frames.length >= MAX_FRAMES) break
     const path = join(folder, name)
-    if (!statSync(path).isFile()) continue
+    const info = statSync(path)
+    if (!info.isFile()) continue
     if (!/\.(?:png|jpe?g)$/i.test(name)) {
       unreadable.push({ name, reason: 'not a png or jpeg image' })
       continue
     }
-    if (statSync(path).size > MAX_FRAME_BYTES) {
-      unreadable.push({ name, reason: `larger than ${MAX_FRAME_BYTES} bytes` })
+    if (info.size > MAX_FRAME_BYTES) {
+      unreadable.push({ name, reason: `larger than ${MAX_FRAME_BYTES / 1024} KiB` })
       continue
     }
     const content = readFileSync(path)
@@ -612,17 +609,20 @@ export async function readAcceptance(
 ): Promise<AcceptanceAnswer> {
   const resolved = filledString(dir) ? resolve(dir) : await firstIndexedEpisode(storage)
   if (resolved === null) {
-    return refusal('no-episode', 'No Episode is on record yet: scan a projects folder, then the Acceptance of its first Episode lands here.')
+    return refusal(
+      'no-episode',
+      'No Episode is on record yet: scan a projects folder, then the Acceptance of its first Episode lands here.'
+    )
   }
   const opened = openEpisode(resolved)
   if (!opened.ok) return opened
 
-  const readings = readReadings(opened, opened.settings)
+  const readings = readReadings(opened)
   if (!readings.ok) return readings
 
   const signoff = decodeSignoff(await storage.get(SIGNOFF_KEY))[opened.slug] ?? {}
   const report = judgeAcceptance({ gates: opened.gates, readings: readings.readings, signoff })
-  const { frames, unreadable } = readFrames(opened, opened.settings)
+  const { frames, unreadable } = readFrames(opened)
 
   return {
     ok: true,
