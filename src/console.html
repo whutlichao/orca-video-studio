@@ -9,23 +9,165 @@
   <body>
     <header class="head">
       <h1>Video Studio</h1>
-      <span class="phase">Idle</span>
+      <button id="refresh" class="refresh" type="button">Refresh</button>
     </header>
 
+    <!-- Spec §4.10: five Tabs, drawn once each, in this order. Nothing behind them yet at M0. -->
+    <nav class="tabs" role="tablist" aria-label="Console sections">
+      <button
+        class="tab"
+        type="button"
+        role="tab"
+        id="tab-episodes"
+        data-tab="episodes"
+        aria-controls="panel-episodes"
+        aria-selected="true"
+      >Episodes</button>
+      <button
+        class="tab"
+        type="button"
+        role="tab"
+        id="tab-pipeline"
+        data-tab="pipeline"
+        aria-controls="panel-pipeline"
+        aria-selected="false"
+      >Pipeline</button>
+      <button
+        class="tab"
+        type="button"
+        role="tab"
+        id="tab-queue"
+        data-tab="queue"
+        aria-controls="panel-queue"
+        aria-selected="false"
+      >Queue</button>
+      <button
+        class="tab"
+        type="button"
+        role="tab"
+        id="tab-acceptance"
+        data-tab="acceptance"
+        aria-controls="panel-acceptance"
+        aria-selected="false"
+      >Acceptance</button>
+      <button
+        class="tab"
+        type="button"
+        role="tab"
+        id="tab-settings"
+        data-tab="settings"
+        aria-controls="panel-settings"
+        aria-selected="false"
+      >Settings</button>
+    </nav>
+
     <main class="stage">
-      <section class="empty">
-        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
-          <rect x="3" y="5" width="18" height="14" rx="2.5" />
-          <path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none" />
-        </svg>
-        <h2>No Episodes yet</h2>
-        <p>An Episode is one video, from script to delivery. Its Stages and acceptance show up here.</p>
+      <section
+        class="panel"
+        role="tabpanel"
+        id="panel-episodes"
+        data-tab="episodes"
+        aria-labelledby="tab-episodes"
+        tabindex="0"
+      >
+        <div class="empty">
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+            <rect x="3" y="5" width="18" height="14" rx="2.5" />
+            <path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none" />
+          </svg>
+          <h2>No Episodes yet</h2>
+          <p>An Episode is one video, from script to delivery. Its Episode Descriptor points at the material and records the Stage State of each Stage. None has been created yet, so the list is empty.</p>
+          <p class="next">Next: create an Episode, and its Preset and Stages appear here.</p>
+        </div>
+      </section>
+
+      <section
+        class="panel"
+        role="tabpanel"
+        id="panel-pipeline"
+        data-tab="pipeline"
+        aria-labelledby="tab-pipeline"
+        tabindex="0"
+        hidden
+      >
+        <div class="empty">
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="M5 7h6M5 12h10M5 17h4" />
+            <circle cx="16" cy="7" r="1.6" />
+            <circle cx="18" cy="17" r="1.6" />
+          </svg>
+          <h2>No Stage to show</h2>
+          <p>Pipeline follows one Episode's Stages: each Stage State, its input fingerprint, and why it is Blocked or Stale. No Episode exists yet, so there is nothing to follow.</p>
+          <p class="next">Next: open an Episode, and its Stage States and fingerprints land here.</p>
+        </div>
+      </section>
+
+      <section
+        class="panel"
+        role="tabpanel"
+        id="panel-queue"
+        data-tab="queue"
+        aria-labelledby="tab-queue"
+        tabindex="0"
+        hidden
+      >
+        <div class="empty">
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+            <path d="M12 4 4 8.5l8 4.5 8-4.5z" />
+            <path d="M4 13l8 4.5 8-4.5" />
+          </svg>
+          <h2>Queue is empty</h2>
+          <p>A Job waits here until its Port is free. One Job runs at a time per Port, so two GPU Jobs never bill at once. No Stage has queued a Job yet.</p>
+          <p class="next">Next: run a Stage, and its Job shows up here with Cancel and a copyable manual command.</p>
+        </div>
+      </section>
+
+      <section
+        class="panel"
+        role="tabpanel"
+        id="panel-acceptance"
+        data-tab="acceptance"
+        aria-labelledby="tab-acceptance"
+        tabindex="0"
+        hidden
+      >
+        <div class="empty">
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 4l7 3v5c0 4-3 6.5-7 8-4-1.5-7-4-7-8V7z" />
+            <path d="M9 12l2 2 4-4" />
+          </svg>
+          <h2>No Acceptance yet</h2>
+          <p>Acceptance pairs the Gates a machine judges with the items a person signs off on, for one Episode. No Episode has reached Acceptance yet.</p>
+          <p class="next">Next: finish an Episode's Stages, and its Gate readings and review items land here.</p>
+        </div>
+      </section>
+
+      <section
+        class="panel"
+        role="tabpanel"
+        id="panel-settings"
+        data-tab="settings"
+        aria-labelledby="tab-settings"
+        tabindex="0"
+        hidden
+      >
+        <div class="empty">
+          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+            <path d="M4 8h16M4 16h16" />
+            <circle cx="9" cy="8" r="2" />
+            <circle cx="15" cy="16" r="2" />
+          </svg>
+          <h2>Nothing configured yet</h2>
+          <p>Settings holds the Preset list, where Episodes live, and this console's defaults. This build reads none of them yet.</p>
+          <p class="next">Next: add a Preset, and its Theme, Gates and Port bindings show up here.</p>
+        </div>
       </section>
     </main>
 
     <footer class="foot">
       <span id="worker-dot" class="dot"></span>
       <span id="worker">Starting the worker…</span>
+      <span id="note" class="note" role="status"></span>
     </footer>
 
     <script src="./console.js"></script>

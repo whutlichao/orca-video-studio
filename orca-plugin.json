@@ -47,8 +47,12 @@
         "icon": "layers",
         "alignment": "left",
         "tone": "neutral",
-        "tooltip": "Video Studio · no Episodes yet"
+        "tooltip": "Video Studio · no Episodes yet",
+        "command": "video-studio.queue.focus"
       }
+    ],
+    "commands": [
+      { "id": "video-studio.queue.focus", "title": "Video Studio: Open Queue" }
     ],
     "mcpServers": [
       {

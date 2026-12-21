@@ -1,14 +1,21 @@
 // The plugin's worker. Orca transpiles src/ as written, so there is no build step; a save
 // restarts the worker and drops its memory, so anything that must outlast a restart lives in
-// storage. At M0 the worker owns no Episode data: it keeps the status bar item current and
-// answers the console's liveness question.
+// storage. At M0 the worker owns no Episode data: it keeps the status bar item current, remembers
+// which console Tab a person left open, and answers the console's liveness question.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
+import type { ConsoleTab } from './protocol.ts'
 
 /** The item the manifest contributes in `contributes.statusBarItems[0].id`. */
 const STATUS_BAR_ITEM = 'queue'
+/** The command the manifest binds to that item, run when a person presses it. */
+const QUEUE_FOCUS_COMMAND = 'video-studio.queue.focus'
 /** Counts worker starts in the plugin's own storage; ADR-0002: no publisher in the key. */
 const ACTIVATION_COUNT = 'lifecycle.activationCount'
+/** The console Tab a person left open; ADR-0002: no publisher in the key either. */
+const CONSOLE_TAB = 'console.tab'
+/** The Tabs the console draws, in its order; `console.tab.get` answers the first when in doubt. */
+const CONSOLE_TABS: readonly ConsoleTab[] = ['episodes', 'pipeline', 'queue', 'acceptance', 'settings']
 
 /** Resolves with the number this start wrote, so `status.get` never reads a half-written count. */
 let activation: Promise<number> = Promise.resolve(0)
@@ -16,6 +23,20 @@ let activation: Promise<number> = Promise.resolve(0)
 /** Storage is a JSON bag: an older build or a hand edit may hold anything, so decode at the read. */
 function decodeActivationCount(stored: unknown): number {
   return typeof stored === 'number' ? stored : 0
+}
+
+function isConsoleTab(value: unknown): value is ConsoleTab {
+  return typeof value === 'string' && (CONSOLE_TABS as readonly string[]).includes(value)
+}
+
+/** Same bag, same rule: a name this build does not draw puts the console back on its first Tab. */
+function decodeConsoleTab(stored: unknown): ConsoleTab {
+  return isConsoleTab(stored) ? stored : CONSOLE_TABS[0]
+}
+
+/** Shaped like Orca's host errors, so a panel reads `invalid_params` rather than `action_failed`. */
+function invalidParams(message: string): Error {
+  return Object.assign(new Error(message), { code: 'invalid_params' })
 }
 
 function countActivation(orca: OrcaWorkerApi): Promise<number> {
@@ -26,7 +47,12 @@ function countActivation(orca: OrcaWorkerApi): Promise<number> {
   })()
 }
 
-/** One update on start: the idle reading, so a person can tell the worker runs. */
+/**
+ * The reading an empty queue gives. Spec §4.10 maps a running Job to `accent`, a blocked one to
+ * `warning` and a failed one to `danger`; with no Job there is nothing to warn about, so `neutral`.
+ * It goes out once on activation and only when a reading changes: nothing here reacts to scroll or
+ * to a theme, and neither ever reaches a worker.
+ */
 async function showIdleReading(orca: OrcaWorkerApi): Promise<void> {
   try {
     await orca.host.call('statusBar.update', {
@@ -42,11 +68,32 @@ async function showIdleReading(orca: OrcaWorkerApi): Promise<void> {
   }
 }
 
+/**
+ * The status bar item's `command` (orca-plugin.json, Spec §4.10): one press lands the console on
+ * Queue. An open console hears `console.tab` and takes focus; a closed one opens on Queue because
+ * the Tab is remembered too. A worker has no call that opens its own panel, so a press while the
+ * console is closed cannot raise it — the next open is where the Queue Tab then lands.
+ */
+async function focusQueue(orca: OrcaWorkerApi): Promise<void> {
+  await orca.storage.set(CONSOLE_TAB, 'queue')
+  orca.panels.post('console.tab', { tab: 'queue', focus: true })
+}
+
 export default function activate(orca: OrcaWorkerApi): void {
   activation = countActivation(orca)
   void showIdleReading(orca)
+  orca.commands.register(QUEUE_FOCUS_COMMAND, () => focusQueue(orca))
 
   orca.panels.handle('status.get', async () => ({ activationCount: await activation }))
+  // The Tab survives a worker restart in storage, so the console asks for it on every open.
+  orca.panels.handle('console.tab.get', async () => ({
+    tab: decodeConsoleTab(await orca.storage.get(CONSOLE_TAB))
+  }))
+  orca.panels.handle('console.tab.set', async ({ tab }) => {
+    if (!isConsoleTab(tab)) throw invalidParams(`unknown console Tab: ${String(tab)}`)
+    await orca.storage.set(CONSOLE_TAB, tab)
+    return { tab }
+  })
   // Episodes are only ever reached through their descriptor (ADR-0003); these three are that door.
   orca.panels.handle('descriptor.read', async ({ dir }) => readEpisode(dir))
   orca.panels.handle('descriptor.write', async ({ dir, descriptor }) => writeEpisode(dir, descriptor))

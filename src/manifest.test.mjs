@@ -82,6 +82,14 @@ test('contributes the console panel, the Episode editor and the left status bar 
     { id: item.id, text: item.text, icon: item.icon, alignment: item.alignment, tone: item.tone },
     { id: 'queue', text: 'Video Studio · Idle', icon: 'layers', alignment: 'left', tone: 'neutral' }
   )
+  // Spec §4.10: pressing the item lands the console on Queue, so it names one of our commands.
+  assert.equal(item.command, 'video-studio.queue.focus')
+})
+
+test('contributes one command: the status bar item landing the console on Queue', () => {
+  assert.deepEqual(manifest.contributes.commands, [
+    { id: 'video-studio.queue.focus', title: 'Video Studio: Open Queue' }
+  ])
 })
 
 test('offers one local MCP server pointed at the entry in this folder', () => {
