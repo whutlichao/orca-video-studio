@@ -114,10 +114,63 @@ declare module 'node:url' {
   export function fileURLToPath(url: string | URL): string
 }
 
+declare module 'node:http' {
+  export type AddressInfo = {
+    port: number
+    address: string
+    family: string
+  }
+  export type IncomingMessage = {
+    readonly method?: string
+    readonly url?: string
+    readonly statusCode?: number
+    readonly headers: Record<string, string | string[] | undefined>
+    setEncoding(encoding: 'utf8'): void
+    on(event: 'data', listener: (chunk: string) => void): void
+    on(event: 'end', listener: () => void): void
+    on(event: 'error', listener: (error: Error) => void): void
+  }
+  export type ServerResponse = {
+    statusCode: number
+    setHeader(name: string, value: string): void
+    writeHead(statusCode: number, headers?: Record<string, string>): void
+    end(body?: string): void
+  }
+  export type Server = {
+    listen(port: number, host: string, listeningListener?: () => void): Server
+    close(callback?: (error?: Error) => void): Server
+    closeAllConnections?(): void
+    /** Lets the process exit with the port still held: a listener is not a reason to stay alive. */
+    unref?(): void
+    address(): AddressInfo | string | null
+    once(event: 'error', listener: (error: { code?: string; message?: string }) => void): Server
+    removeListener(event: 'error', listener: (error: { code?: string; message?: string }) => void): Server
+  }
+  export type ClientRequest = {
+    write(chunk: string): void
+    end(): void
+    destroy(error?: Error): void
+    on(event: 'error', listener: (error: Error) => void): ClientRequest
+  }
+  export function createServer(handler: (req: IncomingMessage, res: ServerResponse) => void): Server
+  export function request(
+    options: {
+      hostname: string
+      port: number
+      path: string
+      method: string
+      headers?: Record<string, string | number>
+      timeout?: number
+    },
+    callback?: (res: IncomingMessage) => void
+  ): ClientRequest
+}
+
 /**
- * The two ambient globals this plugin's own code needs. `Buffer` is how the Acceptance turns a
- * frame's bytes into the `data:` URL D2 says the HTML panel draws; `process.env` is how T5 finds
- * the gold script when it is not at its usual path on this machine.
+ * The ambient globals this plugin's own code needs, and nothing more. `Buffer` is how the
+ * Acceptance turns a frame's bytes into the `data:` URL D2 says the HTML panel draws;
+ * `process.env` is how T5 finds the gold script when it is not at its usual path on this machine,
+ * and how M3-1 reads its port override; `process.platform` picks the port occupant's probe.
  */
 declare const Buffer: {
   from(bytes: Uint8Array): { toString(encoding: 'base64'): string }
@@ -129,4 +182,8 @@ declare const Buffer: {
 /** A test fixture's bytes: the same shape `Buffer.alloc` answers with. */
 declare type Buffer = Uint8Array
 
-declare const process: { env: Record<string, string | undefined> }
+declare const process: {
+  env: Record<string, string | undefined>
+  /** Node's own name for the OS: `darwin`, `linux` or `win32`. */
+  platform: string
+}

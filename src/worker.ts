@@ -7,6 +7,13 @@ import { adoptEpisode, claimArtifacts } from './adopt.ts'
 import { readAcceptance, recordAcceptance, signReviewItem } from './acceptance.ts'
 import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
 import { correctIndex, listIndex, scanIndex } from './index.ts'
+import {
+  createMcpServer,
+  DEFAULT_MCP_HOST,
+  DEFAULT_MCP_PORT,
+  type McpServer,
+  type McpServerStatus
+} from './mcp-server.ts'
 import { planPort, probePort, runPort, startRunner } from './ports.ts'
 import type { ConsoleTab } from './protocol.ts'
 import { createQueue, type Queue } from './queue.ts'
@@ -40,6 +47,21 @@ let activation: Promise<number> = Promise.resolve(0)
  * it owns which Jobs this process may claim, so a restart's queue must not inherit the old claims.
  */
 let queue: Queue | null = null
+
+/** This start's MCP HTTP server (Spec §4.6.3), bound on 127.0.0.1:4739 unless overridden. */
+let mcpServer: McpServer | null = null
+let mcpStatus: Promise<McpServerStatus> = Promise.resolve({
+  state: 'stopped',
+  host: DEFAULT_MCP_HOST,
+  port: DEFAULT_MCP_PORT
+})
+
+function resolveMcpPort(): number {
+  const raw = process.env['ORCA_VIDEO_STUDIO_MCP_PORT']
+  if (!raw) return DEFAULT_MCP_PORT
+  const parsed = Number.parseInt(raw, 10)
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535 ? parsed : DEFAULT_MCP_PORT
+}
 
 /** Storage is a JSON bag: an older build or a hand edit may hold anything, so decode at the read. */
 function decodeActivationCount(stored: unknown): number {
@@ -82,6 +104,35 @@ function reportReading(orca: OrcaWorkerApi): void {
   })
 }
 
+async function reportMcpProblem(orca: OrcaWorkerApi, status: McpServerStatus): Promise<void> {
+  if (status.state === 'conflict') {
+    const { port, pid, command, hint } = status.error
+    // Exposure 1/3: plugin logs via console.error.
+    console.error(
+      `[video-studio] port_conflict on ${port}: pid=${pid ?? 'unknown'} command=${command ?? 'unknown'} hint=${hint}`
+    )
+    // Exposure 2/3: Settings Tab banner via pushed mcp.status event (and pulled on open).
+    orca.panels.post('mcp.status', status)
+    // Exposure 3/3: status bar danger tone + tooltip.
+    const owner = pid !== null ? `PID ${pid}${command ? ` (${command})` : ''}` : command ?? 'unknown'
+    try {
+      await orca.host.call('statusBar.update', {
+        id: STATUS_BAR_ITEM,
+        text: `Video Studio · Port ${port} conflict`,
+        tone: 'danger',
+        tooltip: `port_conflict on ${port} · ${owner}\n${hint}`
+      })
+    } catch (error: unknown) {
+      orca.log(`status bar unavailable: ${String(error)}`)
+    }
+    return
+  }
+  if (status.state === 'error') {
+    console.error(`[video-studio] mcp listen error on ${status.port}: ${status.error.code} ${status.error.message}`)
+    orca.panels.post('mcp.status', status)
+  }
+}
+
 /**
  * The status bar item's `command` (orca-plugin.json, Spec §4.10): one press lands the console on
  * Queue. An open console hears `console.tab` and takes focus; a closed one opens on Queue because
@@ -97,9 +148,19 @@ export default function activate(orca: OrcaWorkerApi): void {
   activation = countActivation(orca)
   queue = createQueue(orca, STATUS_BAR_ITEM)
   reportReading(orca)
+
+  const mcpPort = resolveMcpPort()
+  const server = createMcpServer({ host: DEFAULT_MCP_HOST, port: mcpPort })
+  mcpServer = server
+  mcpStatus = server.start().then(async (status) => {
+    await reportMcpProblem(orca, status)
+    return status
+  })
+
   orca.commands.register(QUEUE_FOCUS_COMMAND, () => focusQueue(orca))
 
   orca.panels.handle('status.get', async () => ({ activationCount: await activation }))
+  orca.panels.handle('mcp.status', async () => await mcpStatus)
   // The Tab survives a worker restart in storage, so the console asks for it on every open.
   orca.panels.handle('console.tab.get', async () => ({
     tab: decodeConsoleTab(await orca.storage.get(CONSOLE_TAB))
@@ -201,12 +262,16 @@ function currentQueue(): Queue {
   return queue
 }
 
-export function deactivate(): void {
+export function deactivate(): Promise<void> {
   // The queue owns this start's claims and its status bar timer: both end with the worker. What it
   // stored stays, so the next start picks those Jobs up instead of starting over.
   queue?.close()
   queue = null
   activation = Promise.resolve(0)
+  const server = mcpServer
+  mcpServer = null
+  mcpStatus = Promise.resolve({ state: 'stopped', host: DEFAULT_MCP_HOST, port: resolveMcpPort() })
+  return server ? server.stop() : Promise.resolve()
 }
 
 /**

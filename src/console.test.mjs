@@ -176,6 +176,13 @@ const EMPTY_QUEUE = {
   reading: { text: 'Video Studio · Idle', tone: 'neutral', tooltip: 'Video Studio · no Job is running or queued' }
 }
 
+/** The MCP service the worker answers with when nothing has gone wrong yet (Spec §4.6.3). */
+const STOPPED_MCP = {
+  state: 'stopped',
+  host: '127.0.0.1',
+  port: 4739
+}
+
 /** One Job of a `queue.get` answer, shaped the way src/queue.ts answers it. */
 function job(id, port, state, extra = {}) {
   return {
@@ -288,6 +295,7 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
   let tab = storedTab
   let queueAnswer = queue
   let acceptanceAnswer = acceptance
+  let mcpAnswer = options.mcp ?? STOPPED_MCP
   let shellAnswer = { opened: true }
 
   const tabElements = tabs.map((attributes) => new Element('button', attributes))
@@ -315,10 +323,15 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
     'acceptance-frames',
     'acceptance-note',
     'acceptance-rerun',
-    'acceptance-desk'
+    'acceptance-desk',
+    'mcp-conflict-banner',
+    'mcp-conflict-title',
+    'mcp-conflict-detail',
+    'mcp-conflict-hint'
   ]) {
     const tag = ['refresh', 'acceptance-rerun', 'acceptance-desk'].includes(id) ? 'button' : 'div'
-    byId.set(id, new Element(tag, { id }))
+    const attrs = id === 'mcp-conflict-banner' ? { id, hidden: '' } : { id }
+    byId.set(id, new Element(tag, attrs))
   }
 
   const elements = [...tabElements, ...panelElements, ...byId.values()]
@@ -352,6 +365,7 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
         }
         if (name === 'status.get') return Promise.resolve({ activationCount: 2 })
         if (name === 'queue.get') return Promise.resolve(queueAnswer)
+        if (name === 'mcp.status') return Promise.resolve(mcpAnswer)
         if (name === 'queue.cancel' || name === 'queue.recover') {
           return Promise.resolve({ ok: true, state: name === 'queue.cancel' ? 'cancelled' : 'observing', started: null })
         }
@@ -393,6 +407,10 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
     /** What a later `queue.get` answers, for the case that changes the queue mid-run. */
     setQueue(next) {
       queueAnswer = next
+    },
+    /** What a later `mcp.status` answers, for the case that clears the banner mid-run. */
+    setMcp(next) {
+      mcpAnswer = next
     },
     /** What a later `acceptance.get` answers, for the case that changes the Episode mid-run. */
     setAcceptance(next) {
@@ -491,8 +509,8 @@ test('the refresh button asks the worker again and says how it went', async () =
   console.byId.get('refresh').fire('click')
   await settle()
 
-  // One read of the Tab, one liveness answer, one queue read and one Acceptance read on open, and
-  // the same four again on the press.
+  // One read of the Tab, one liveness answer, one queue read, one Acceptance read and one MCP
+  // status read on open, and the same five again on the press.
   assert.deepEqual(
     console.requests.map((request) => request.name),
     [
@@ -500,10 +518,12 @@ test('the refresh button asks the worker again and says how it went', async () =
       'status.get',
       'queue.get',
       'acceptance.get',
+      'mcp.status',
       'console.tab.get',
       'status.get',
       'queue.get',
-      'acceptance.get'
+      'acceptance.get',
+      'mcp.status'
     ]
   )
   assert.equal(console.byId.get('worker').textContent, 'Worker ready · start 2')
@@ -520,6 +540,8 @@ test('keeps the five Tabs and their copy readable at 360px, in either theme', ()
   assert.match(css, /\.panel\[hidden\]\s*{[^}]*display:\s*none/)
   // The Queue Tab swaps an empty state for a live one; both set display, so hidden must still win.
   assert.match(css, /\.queue-panel \[hidden\]\s*{[^}]*display:\s*none/)
+  // Same for the Settings Tab's MCP conflict banner.
+  assert.match(css, /\.settings-panel \[hidden\]\s*{[^}]*display:\s*none/)
   // Light and dark both come from Orca's own variables, never from a fixed colour (T10).
   assert.match(css, /var\(--orca-background\)/)
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(/)
@@ -845,3 +867,33 @@ test('keeps the Acceptance Tab readable at 360px, thumbnails included', () => {
   assert.match(css, /\.review-label\s*{[^}]*overflow-wrap:\s*anywhere/)
 })
 
+test('Settings Tab banner shows port, pid, command and hint on MCP port_conflict and hides when clear', async () => {
+  const conflict = {
+    state: 'conflict',
+    host: '127.0.0.1',
+    port: 4739,
+    error: {
+      code: 'port_conflict',
+      message: 'Port 4739 is already in use by PID 4242 (node).',
+      port: 4739,
+      pid: 4242,
+      command: 'node',
+      hint: 'Stop PID 4242 (node) manually to free port 4739.'
+    }
+  }
+  const console = loadConsole('settings', EMPTY_QUEUE, NO_EPISODE, { mcp: conflict })
+  await settle()
+
+  assert.equal(console.byId.get('mcp-conflict-banner').hidden, false)
+  assert.deepEqual(shown(console), ['settings'])
+  assert.match(console.byId.get('mcp-conflict-title').textContent, /4739/)
+  assert.match(console.byId.get('mcp-conflict-detail').textContent, /4739/)
+  assert.match(console.byId.get('mcp-conflict-detail').textContent, /4242/)
+  assert.match(console.byId.get('mcp-conflict-detail').textContent, /node/)
+  assert.match(console.byId.get('mcp-conflict-hint').textContent, /Stop PID 4242/)
+
+  // The worker posts the reading when the port frees: the banner goes away without a reload.
+  console.posts.get('mcp.status')({ state: 'listening', host: '127.0.0.1', port: 4739, url: '' })
+  await settle()
+  assert.equal(console.byId.get('mcp-conflict-banner').hidden, true)
+})

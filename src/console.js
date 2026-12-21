@@ -41,6 +41,12 @@ const acceptanceNote = document.getElementById('acceptance-note')
 const acceptanceRerun = document.getElementById('acceptance-rerun')
 const acceptanceDesk = document.getElementById('acceptance-desk')
 
+// The Settings Tab's MCP port-conflict banner (Spec §4.6.3).
+const mcpConflictBanner = document.getElementById('mcp-conflict-banner')
+const mcpConflictTitle = document.getElementById('mcp-conflict-title')
+const mcpConflictDetail = document.getElementById('mcp-conflict-detail')
+const mcpConflictHint = document.getElementById('mcp-conflict-hint')
+
 function setWorker(state, text) {
   dot.dataset.state = state
   worker.textContent = text
@@ -159,6 +165,27 @@ async function refreshQueue() {
     queueNote.textContent = ''
   } catch (error) {
     queueNote.textContent = `Queue unavailable · ${error.code ?? 'error'}`
+  }
+}
+
+/** Shows or hides the Settings Tab's MCP port-conflict banner from an `mcp.status` payload. */
+function renderMcpStatus(status) {
+  if (status && status.state === 'conflict' && status.error) {
+    const { port, pid, command, hint } = status.error
+    mcpConflictBanner.hidden = false
+    mcpConflictTitle.textContent = `MCP port conflict (${port})`
+    mcpConflictDetail.textContent = `Port: ${port} · PID: ${pid ?? 'unknown'} · Command: ${command ?? 'unknown'}`
+    mcpConflictHint.textContent = hint ?? ''
+    return
+  }
+  mcpConflictBanner.hidden = true
+}
+
+async function refreshMcpStatus() {
+  try {
+    renderMcpStatus(await orca.plugin.request('mcp.status'))
+  } catch {
+    // Keep the current banner state when the worker cannot answer.
   }
 }
 
@@ -476,6 +503,7 @@ async function refreshConsole() {
     setWorker('ready', `Worker ready · start ${status.activationCount}`)
     await refreshQueue()
     await refreshAcceptance()
+    await refreshMcpStatus()
     setNote('Checked just now')
   } catch (error) {
     markUnavailable(error)
@@ -505,6 +533,11 @@ orca.plugin.on('queue.changed', (payload) => {
   if (payload && typeof payload === 'object') renderQueue(payload)
 })
 
+// The worker posts MCP status when a port conflict or listener error happens (Spec §4.6.3).
+orca.plugin.on('mcp.status', (payload) => {
+  renderMcpStatus(payload)
+})
+
 // Draw the first Tab before the worker answers, then move to the one it remembered.
 selectTab(FIRST_TAB)
 orca.plugin.request('console.tab.get').then(
@@ -517,3 +550,4 @@ orca.plugin.request('status.get').then(
 )
 void refreshQueue()
 void refreshAcceptance()
+void refreshMcpStatus()
