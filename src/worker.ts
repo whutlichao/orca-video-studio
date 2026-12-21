@@ -4,6 +4,7 @@
 // which console Tab a person left open, and answers the console's liveness question.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
+import { correctIndex, listIndex, scanIndex } from './index.ts'
 import type { ConsoleTab } from './protocol.ts'
 
 /** The item the manifest contributes in `contributes.statusBarItems[0].id`. */
@@ -98,6 +99,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('descriptor.read', async ({ dir }) => readEpisode(dir))
   orca.panels.handle('descriptor.write', async ({ dir, descriptor }) => writeEpisode(dir, descriptor))
   orca.panels.handle('descriptor.migrate', async ({ dir }) => migrateEpisode(dir))
+  // ADR-0011: the first look at folders that predate this plugin is a read. The index is kept in
+  // this plugin's storage, and a person's correction is kept beside it, ahead of the heuristic.
+  orca.panels.handle('index.scan', async ({ root }) => scanIndex(orca.storage, root))
+  orca.panels.handle('index.list', async () => listIndex(orca.storage))
+  orca.panels.handle('index.correct', async ({ slug, kind }) => correctIndex(orca.storage, slug, kind))
 }
 
 export function deactivate(): void {

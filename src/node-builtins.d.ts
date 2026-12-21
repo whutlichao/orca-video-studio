@@ -4,7 +4,13 @@
 // adopting `@types/node` instead is a toolchain decision for its own ticket, not a per-ticket one.
 // The shapes follow Node's documentation and are deliberately partial.
 declare module 'node:fs' {
-  export type Stats = { size: number; mtimeMs: number; isFile(): boolean; isDirectory(): boolean }
+  export type Stats = {
+    size: number
+    mtimeMs: number
+    isFile(): boolean
+    isDirectory(): boolean
+    isSymbolicLink(): boolean
+  }
   /** Reads a whole file as UTF-8 text: a descriptor is text, so no byte form is declared. */
   export function readFileSync(path: string | URL, encoding: 'utf8'): string
   export function writeFileSync(path: string, text: string): void
@@ -12,10 +18,26 @@ declare module 'node:fs' {
   export function existsSync(path: string): boolean
   export function readdirSync(path: string): string[]
   export function statSync(path: string): Stats
+  /** Stats the link rather than following it: how the index tells a shared link from a folder. */
+  export function lstatSync(path: string): Stats
+  export function mkdirSync(path: string, options?: { recursive?: boolean }): void
   export function realpathSync(path: string): string
   export function mkdtempSync(prefix: string): string
   export function symlinkSync(target: string, path: string): void
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
+}
+
+declare module 'node:child_process' {
+  export type SpawnSyncResult = { status: number | null; stdout: string; stderr: string }
+  /**
+   * Runs a program to completion and collects its output. The T9 case asks `git status` this way,
+   * which is a question with an answer rather than a change to the repository.
+   */
+  export function spawnSync(
+    command: string,
+    args?: readonly string[],
+    options?: { encoding: 'utf8' }
+  ): SpawnSyncResult
 }
 
 declare module 'node:path' {
