@@ -6,7 +6,7 @@
 // these cases. What it imports are types only — the contract's vocabulary, never a function.
 import { assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import type { JsonValue } from 'orca/host'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { StageName, StageRow } from './stages'
@@ -415,4 +415,92 @@ test('status bar reports are merged to at most one a second, and progress never 
     const queue = await worker.request('queue.get')
     assert.equal(queue.jobs.find((job) => job.id === record.job.id)?.progress?.done, 50)
   })
+})
+
+test('a queue of six Jobs still fits the status bar: the tooltip is cut to the host limit', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'video-studio-tooltip-'))
+  const dirs = Array.from({ length: 6 }, (_, index) => {
+    const dir = join(root, `ep-launch-vol-0${index + 1}`)
+    mkdirSync(dir, { recursive: true })
+    writeEpisode(dir)
+    return dir
+  })
+  const worker = await mountWorker(main)
+  try {
+    // tts Port: one blocked Job releases the slot, then one running Job and one queued behind it.
+    const voiceBlocked = await worker.request('queue.run', { dir: dirs[0], stage: 'voice' })
+    if (!voiceBlocked.ok || voiceBlocked.state !== 'running') assert.fail('voice 01 must start on a free tts Port')
+    const blocked = await worker.request('queue.finish', {
+      jobId: voiceBlocked.job.id,
+      result: { state: 'blocked', reason: 'human-review', unblockedBy: 'acceptance.approved' }
+    })
+    if (!blocked.ok) assert.fail(blocked.error.message)
+
+    const voiceRunning = await worker.request('queue.run', { dir: dirs[1], stage: 'voice' })
+    if (!voiceRunning.ok || voiceRunning.state !== 'running') assert.fail('voice 02 must start on a free tts Port')
+    const voiceQueued = await worker.request('queue.run', { dir: dirs[2], stage: 'voice' })
+    if (!voiceQueued.ok || voiceQueued.state !== 'queued') assert.fail('voice 03 must queue behind voice 02')
+
+    // avatar-gpu Port: one failed Job releases the slot, then one running Job and one queued behind it.
+    const gpuFailed = await worker.request('queue.run', { dir: dirs[3], stage: 'lip-sync' })
+    if (!gpuFailed.ok || gpuFailed.state !== 'running') assert.fail('lip-sync 04 must start on a free GPU Port')
+    const failed = await worker.request('queue.finish', {
+      jobId: gpuFailed.job.id,
+      result: { state: 'failed', error: { kind: 'avatar-service-down', message: 'no free GPU slot' } }
+    })
+    if (!failed.ok) assert.fail(failed.error.message)
+
+    const gpuRunning = await worker.request('queue.run', { dir: dirs[4], stage: 'lip-sync' })
+    if (!gpuRunning.ok || gpuRunning.state !== 'running') assert.fail('lip-sync 05 must start on a free GPU Port')
+    const gpuQueued = await worker.request('queue.run', { dir: dirs[5], stage: 'lip-sync' })
+    if (!gpuQueued.ok || gpuQueued.state !== 'queued') assert.fail('lip-sync 06 must queue behind lip-sync 05')
+
+    const queue = await worker.request('queue.get')
+    assert.equal(queue.jobs.length, 6)
+    const tooltip = queue.reading.tooltip
+    // Spec §4.10 guard 3: the three things a tooltip must carry survive a long queue.
+    assert.match(tooltip, /blocked: human-review/)
+    assert.match(tooltip, /TTS · voice · ep-launch-vol-02 running/)
+    assert.match(tooltip, /TTS busy: .*wait behind voice/)
+    assert.match(tooltip, /GPU busy: .*wait behind lip-sync/)
+    // The host refuses a longer tooltip (Orca PLUGIN_STATUS_BAR_TOOLTIP_MAX_LENGTH), and a refused
+    // statusBar.update leaves the status bar on the manifest's text: this is the whole defect.
+    assert.ok(tooltip.length <= 256, `the tooltip is ${tooltip.length} UTF-16 code units; the host refuses more than 256`)
+    // A shortened tooltip ends in an ellipsis, so it never reads as the whole reading.
+    assert.ok(tooltip.endsWith('…'), 'a cut tooltip ends in an ellipsis')
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a tooltip that fits the host is left whole, with no cut marker', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'video-studio-tooltip-'))
+  const dirs = ['ep-launch-vol-01', 'ep-launch-vol-02'].map((name) => {
+    const dir = join(root, name)
+    mkdirSync(dir, { recursive: true })
+    writeEpisode(dir)
+    return dir
+  })
+  const worker = await mountWorker(main)
+  try {
+    // Only two Jobs on the tts Port: well under the host cap, so nothing is trimmed (Spec §4.10 guard 3).
+    const first = await worker.request('queue.run', { dir: dirs[0], stage: 'voice' })
+    if (!first.ok || first.state !== 'running') assert.fail('voice 01 must start on a free tts Port')
+    const second = await worker.request('queue.run', { dir: dirs[1], stage: 'voice' })
+    if (!second.ok || second.state !== 'queued') assert.fail('voice 02 must queue behind voice 01')
+
+    const queue = await worker.request('queue.get')
+    assert.equal(queue.jobs.length, 2)
+    assert.ok(
+      queue.reading.tooltip.length <= 256,
+      `the tooltip is ${queue.reading.tooltip.length} UTF-16 code units; the host refuses more than 256`
+    )
+    assert.equal(queue.reading.tooltip.includes('…'), false)
+    // The contention notice is still there (without locking its wording); `includes('…') === false` above guards against cutting.
+    assert.match(queue.reading.tooltip, /TTS busy: .*wait behind voice/)
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
 })

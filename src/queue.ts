@@ -318,9 +318,23 @@ function jobLine(jobs: readonly StoredJob[], job: StoredJob): string {
 }
 
 /**
+ * The host refuses a tooltip past this many UTF-16 code units (Orca's own
+ * `PLUGIN_STATUS_BAR_TOOLTIP_MAX_LENGTH`), and a refused `statusBar.update` leaves the status bar
+ * on the manifest's text: a queue too long to say in full must cost detail, never the reading.
+ */
+const TOOLTIP_MAX_LENGTH = 256
+
+/** What a shortened tooltip ends in: one code unit, so the budget buys names rather than dots. */
+const TOOLTIP_CUT = '…'
+
+/**
  * What a tooltip must carry (Spec §4.10 guard 3): the active Job's name, the reason a Job is
  * blocked, and — when a Port holds two Jobs at once — the contention that is the whole point of
  * serializing it. An unclaimable run says what to do rather than only that something is wrong.
+ *
+ * Orca rejects `statusBar.update` past 256 UTF-16 code units (`PLUGIN_STATUS_BAR_TOOLTIP_MAX_LENGTH`),
+ * leaving the status bar on the manifest's text. When the full reading would exceed that limit,
+ * this degrades to `shortenedOf` instead of sending a tooltip the host will refuse.
  */
 function tooltipOf(jobs: readonly StoredJob[], unrecovered: readonly QueuePort[]): string {
   const segments = jobs.map((job) => jobLine(jobs, job))
@@ -340,7 +354,55 @@ function tooltipOf(jobs: readonly StoredJob[], unrecovered: readonly QueuePort[]
       `${PORT_LABEL[port]} has a run this restart cannot claim: recover or cancel it before running anything else there`
     )
   }
-  return segments.join('\n')
+  const whole = segments.join('\n')
+  return whole.length <= TOOLTIP_MAX_LENGTH ? whole : shortenedOf(jobs, unrecovered)
+}
+
+/** `text` cut to `max` UTF-16 code units on a code point boundary, and marked as cut. */
+function clipped(text: string, max: number): string {
+  if (text.length <= max) return text
+  let cut = ''
+  for (const point of text) {
+    if (cut.length + point.length > max - TOOLTIP_CUT.length) break
+    cut += point
+  }
+  return cut + TOOLTIP_CUT
+}
+
+/**
+ * The tooltip for a queue too long to say all of: the classes guard 3 asks a tooltip to carry, in
+ * the order a person acts on them — the reason a Job waits, the Job holding a Port, then the
+ * contention that is the point of serializing it. Every line keeps its front when it is cut, so
+ * the reason and the contention always read; the Episode name is what a cut costs, and the Queue
+ * Tab has it in full. The last line says the reading was shortened.
+ */
+function shortenedOf(jobs: readonly StoredJob[], unrecovered: readonly QueuePort[]): string {
+  const lines: string[] = []
+  // A reason first: the tone alone says "warning", only the reason says what unblocks it.
+  for (const state of ['blocked', 'failed'] as const) {
+    const waiting = jobs.filter((job) => job.state === state)
+    if (waiting.length === 0) continue
+    const why = state === 'blocked' ? waiting[0].blockedReason ?? 'a person is needed' : waiting[0].error?.kind ?? 'error'
+    const rest = waiting.length > 1 ? ` (+${waiting.length - 1})` : ''
+    lines.push(`${state}: ${why}${rest}`)
+  }
+  // Then the Jobs holding a Port: at most one per Port, so this cannot grow past two lines.
+  for (const job of jobs) {
+    if (job.state === 'running') lines.push(`${PORT_LABEL[job.port]} · ${job.stage} · ${job.episode} running`)
+  }
+  // Then the contention a busy Port is: how many wait on it, and behind what.
+  for (const port of QUEUE_PORTS) {
+    const live = jobs.filter((job) => job.port === port)
+    const active = live.find((job) => job.state === 'running')
+    const waiting = live.filter((job) => job.state === 'queued').length
+    if (active === undefined || waiting === 0) continue
+    lines.push(`${PORT_LABEL[port]} busy: ${waiting} wait behind ${active.stage} · ${active.episode}`)
+  }
+  // Same sentence as the full reading, instruction first: a cut line keeps its front.
+  for (const port of unrecovered) lines.push(`${PORT_LABEL[port]}: recover or cancel the run this restart cannot claim`)
+
+  const share = Math.floor((TOOLTIP_MAX_LENGTH - lines.length - TOOLTIP_CUT.length) / Math.max(1, lines.length))
+  return [...lines.map((line) => clipped(line, share)), TOOLTIP_CUT].join('\n')
 }
 
 /** The reading Spec §4.10 guard 3 asks for: `▸ TTS 1/3 · GPU 0/1`, or a plain idle state. */
