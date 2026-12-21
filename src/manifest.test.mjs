@@ -141,6 +141,52 @@ test('names no persisted state, path or setting after a publisher', () => {
   }
 })
 
+/** A PNG's real pixels and bytes, read from its IHDR, so a cover that no image tool opened still counts. */
+const pngSize = (file) => {
+  const bytes = readFileSync(file)
+  assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], `${file} is a PNG`)
+  assert.equal(bytes.subarray(12, 16).toString('latin1'), 'IHDR', `${file} starts with IHDR`)
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20), size: bytes.length }
+}
+
+test('declares the cover and the icon, each inside the Spec §4.4.5 budget', () => {
+  // The release visuals Orca reads from the manifest: a square icon and a 16:9 cover. The budget is
+  // §4.4.5's (icon ≤ 256 KB and at least 128×128, cover ≤ 1024 KB), checked here so a heavier asset
+  // fails this suite instead of the catalog review.
+  assert.equal(manifest.icon, 'assets/icon.png')
+  assert.equal(manifest.cover?.path, 'assets/cover.png')
+  assert.equal(typeof manifest.cover?.alt, 'string')
+  assert.ok(manifest.cover.alt.trim() !== '', 'the cover carries alt text a screen reader can read')
+
+  const icon = pngSize(entry(manifest.icon))
+  assert.equal(icon.width, icon.height, `the icon is square, got ${icon.width}×${icon.height}`)
+  assert.ok(icon.width >= 128, `the icon is at least 128×128, got ${icon.width}`)
+  assert.ok(icon.size <= 256 * 1024, `the icon is at most 256 KB, got ${icon.size}`)
+
+  const cover = pngSize(entry(manifest.cover.path))
+  assert.ok(cover.size <= 1024 * 1024, `the cover is at most 1024 KB, got ${cover.size}`)
+})
+
+test('ships at most six screenshots under 8 MB, and declares none of them', () => {
+  // `screenshots[]` is a real manifest key, but Orca refuses an entry under 1280×800 and these are
+  // the console's real sidebar width (360px, and the editor's 900px). Declaring them would trade a
+  // passing `validate` for a picture nobody took, so they stay release assets the README shows.
+  assert.equal(Object.hasOwn(manifest, 'screenshots'), false)
+
+  const dir = join(root, 'assets', 'screenshots')
+  const files = readdirSync(dir).filter((name) => name.endsWith('.png'))
+  assert.ok(files.length <= 6, `at most 6 screenshots, got ${files.length}`)
+  assert.ok(files.length > 0, 'the release ships screenshots')
+
+  let total = 0
+  for (const name of files) {
+    const shot = pngSize(join(dir, name))
+    assert.ok(shot.size > 0, `${name} has bytes`)
+    total += shot.size
+  }
+  assert.ok(total <= 8 * 1024 * 1024, `the screenshots total at most 8 MB, got ${total}`)
+})
+
 test('Orca refuses an unknown manifest key', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'video-studio-manifest-'))
   try {
