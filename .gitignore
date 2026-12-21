@@ -1,0 +1,8 @@
+# What Orca writes when it types, checks or shoots this folder.
+.orca/
+
+# Nothing here is built: Orca loads src/ as written, so only tooling caches appear.
+node_modules/
+.codegraph/
+
+.DS_Store
