@@ -64,10 +64,13 @@ class Element {
   constructor(tagName, attributes = {}) {
     this.tagName = tagName
     this.attributes = { ...attributes }
+    this.children = []
+    this.className = ''
+    this.disabled = false
     this.document = null
     this.hidden = 'hidden' in attributes
     this.tabIndex = 0
-    this.textContent = ''
+    this.ownText = ''
     this.dataset = {}
     this.listeners = new Map()
     for (const [name, value] of Object.entries(attributes)) {
@@ -75,6 +78,33 @@ class Element {
       const key = name.slice('data-'.length).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())
       this.dataset[key] = value
     }
+  }
+
+  /** What a person reads in the element: its own text, or the text of what it holds. */
+  get textContent() {
+    if (this.children.length === 0) return this.ownText
+    return this.children.map((child) => child.textContent).join(' ')
+  }
+
+  set textContent(text) {
+    this.ownText = String(text ?? '')
+    this.children = []
+  }
+
+  appendChild(child) {
+    child.document = this.document
+    this.children.push(child)
+    return child
+  }
+
+  replaceChildren(...children) {
+    this.children = []
+    for (const child of children) this.appendChild(child)
+  }
+
+  /** The element and everything inside it, in document order, for queries this stand-in lacks. */
+  descendants() {
+    return this.children.flatMap((child) => [child, ...child.descendants()])
   }
 
   setAttribute(name, value) {
@@ -107,8 +137,13 @@ class Element {
  * script makes. Anything else the script asks for fails loudly instead of silently answering [].
  */
 function documentFor(elements, byId) {
-  return {
+  const document = {
     activeElement: null,
+    createElement(tagName) {
+      const element = new Element(tagName)
+      element.document = document
+      return element
+    },
     getElementById(id) {
       const element = byId.get(id)
       if (!element) throw new Error(`console.js asked for #${id}, which the page does not have`)
@@ -120,6 +155,7 @@ function documentFor(elements, byId) {
       return elements.filter((element) => element.attributes.role === match[1] && 'tab' in element.dataset)
     }
   }
+  return document
 }
 
 /** Lets the worker answers the script asked for land, the way a frame's microtasks do. */
@@ -129,16 +165,55 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 const shown = (console) =>
   console.panels.filter((panel) => !panel.hidden).map((panel) => panel.dataset.tab)
 
+/** The reading an empty queue gives, as `queue.get` answers it. */
+const EMPTY_QUEUE = {
+  ok: true,
+  ports: [
+    { port: 'tts', running: null, waiting: 0, unrecovered: false },
+    { port: 'avatar-gpu', running: null, waiting: 0, unrecovered: false }
+  ],
+  jobs: [],
+  reading: { text: 'Video Studio · Idle', tone: 'neutral', tooltip: 'Video Studio · no Job is running or queued' }
+}
+
+/** One Job of a `queue.get` answer, shaped the way src/queue.ts answers it. */
+function job(id, port, state, extra = {}) {
+  return {
+    id,
+    port,
+    stage: port === 'tts' ? 'voice' : 'lip-sync',
+    episode: 'ep-2026-03-launch',
+    dir: '/episodes/ep-2026-03-launch',
+    state,
+    requestedAt: '2026-12-21T12:00:00.000Z',
+    actions: ['cancel'],
+    ...extra
+  }
+}
+
 /** Runs the page's script against the stand-in document, as the frame runs it on load. */
-function loadConsole(storedTab = 'episodes') {
+function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE) {
   const requests = []
   const posts = new Map()
   let tab = storedTab
+  let queueAnswer = queue
 
   const tabElements = tabs.map((attributes) => new Element('button', attributes))
   const panelElements = panels.map((attributes) => new Element('section', attributes))
   const byId = new Map()
-  for (const id of ['refresh', 'worker', 'worker-dot', 'note']) {
+  for (const id of [
+    'refresh',
+    'worker',
+    'worker-dot',
+    'note',
+    'queue-empty',
+    'queue-live',
+    'queue-reading',
+    'queue-jobs',
+    'queue-note',
+    'queue-port-tts',
+    'queue-port-avatar-gpu'
+  ]) {
     byId.set(id, new Element(id === 'refresh' ? 'button' : 'span', { id }))
   }
 
@@ -162,6 +237,10 @@ function loadConsole(storedTab = 'episodes') {
           return Promise.resolve({ tab })
         }
         if (name === 'status.get') return Promise.resolve({ activationCount: 2 })
+        if (name === 'queue.get') return Promise.resolve(queueAnswer)
+        if (name === 'queue.cancel' || name === 'queue.recover') {
+          return Promise.resolve({ ok: true, state: name === 'queue.cancel' ? 'cancelled' : 'observing', started: null })
+        }
         return Promise.reject(Object.assign(new Error(`no handler named ${name}`), { code: 'unknown_method' }))
       },
       on(event, handler) {
@@ -179,6 +258,10 @@ function loadConsole(storedTab = 'episodes') {
     panels: panelElements,
     posts,
     requests,
+    /** What a later `queue.get` answers, for the case that changes the queue mid-run. */
+    setQueue(next) {
+      queueAnswer = next
+    },
     stored: () => tab,
     tabElements,
     tabs: tabElements,
@@ -267,10 +350,10 @@ test('the refresh button asks the worker again and says how it went', async () =
   console.byId.get('refresh').fire('click')
   await settle()
 
-  // One read of the Tab and one liveness answer on open, and again on the press.
+  // One read of the Tab, one liveness answer and one queue read on open, again on the press.
   assert.deepEqual(
     console.requests.map((request) => request.name),
-    ['console.tab.get', 'status.get', 'console.tab.get', 'status.get']
+    ['console.tab.get', 'status.get', 'queue.get', 'console.tab.get', 'status.get', 'queue.get']
   )
   assert.equal(console.byId.get('worker').textContent, 'Worker ready · start 2')
   assert.equal(console.byId.get('note').textContent, 'Checked just now')
@@ -287,4 +370,140 @@ test('keeps the five Tabs and their copy readable at 360px, in either theme', ()
   // Light and dark both come from Orca's own variables, never from a fixed colour (T10).
   assert.match(css, /var\(--orca-background\)/)
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(/)
+})
+
+/** The answer a queue whose tts run nobody can claim gives (Spec §4.10 guard 2). */
+function unrecoveredQueue() {
+  const running = job('run-a', 'tts', 'running', {
+    startedAt: '2026-12-21T12:00:00.000Z',
+    actions: ['recover', 'cancel']
+  })
+  return {
+    ok: true,
+    ports: [
+      { port: 'tts', running, waiting: 1, unrecovered: true },
+      { port: 'avatar-gpu', running: null, waiting: 0, unrecovered: false }
+    ],
+    jobs: [running, job('job-b', 'tts', 'queued', { ahead: 1 })],
+    reading: {
+      text: '▸ TTS 1/2 · GPU 0/0',
+      tone: 'danger',
+      tooltip: 'TTS has a run this restart cannot claim: recover or cancel it before running anything else there'
+    }
+  }
+}
+
+/** A queue with one Job waiting on a person and one that failed. */
+function blockedAndFailedQueue() {
+  return {
+    ok: true,
+    ports: [
+      { port: 'tts', running: null, waiting: 0, unrecovered: false },
+      { port: 'avatar-gpu', running: null, waiting: 0, unrecovered: false }
+    ],
+    jobs: [
+      job('run-a', 'tts', 'blocked', { blockedReason: 'human-review' }),
+      job('run-b', 'avatar-gpu', 'failed', { error: { kind: 'avatar-service-down', message: 'no free GPU slot' } })
+    ],
+    reading: { text: '▸ TTS 0/1 · GPU 0/1', tone: 'danger', tooltip: 'failed: avatar-service-down' }
+  }
+}
+
+test('the Queue Tab draws the two machine-level Ports and one row per Job', async () => {
+  const console = loadConsole('queue', unrecoveredQueue())
+  await settle()
+
+  // The empty state gives way to the live one; there is something to draw now.
+  assert.equal(console.byId.get('queue-empty').hidden, true)
+  assert.equal(console.byId.get('queue-live').hidden, false)
+  // Both Ports are always named, so the two shared resources are visible even when idle.
+  assert.match(console.byId.get('queue-port-tts').textContent, /1 running/)
+  assert.match(console.byId.get('queue-port-tts').textContent, /1 waiting/)
+  assert.match(console.byId.get('queue-port-avatar-gpu').textContent, /0 running/)
+
+  const rows = console.byId.get('queue-jobs').children
+  assert.equal(rows.length, 2)
+  assert.deepEqual(
+    rows.map((row) => row.dataset.state),
+    ['running', 'queued']
+  )
+  assert.match(rows[0].textContent, /voice · ep-2026-03-launch/)
+  assert.match(rows[1].textContent, /1 ahead/)
+})
+
+test('an unclaimable run offers exactly recover and cancel, and each press reaches the worker', async () => {
+  const console = loadConsole('queue', unrecoveredQueue())
+  await settle()
+
+  const [runningRow, queuedRow] = console.byId.get('queue-jobs').children
+  const actionsOf = (row) =>
+    row
+      .descendants()
+      .filter((element) => element.tagName === 'button')
+      .map((button) => button.dataset.action)
+  // Spec §4.10 guard 2: with a run nobody can claim, these two and nothing else.
+  assert.deepEqual(actionsOf(runningRow), ['recover', 'cancel'])
+  // A waiting Job has nothing to recover, only a way out.
+  assert.deepEqual(actionsOf(queuedRow), ['cancel'])
+  // Each button says what it does to which Job, so a row is more than a pair of bare verbs.
+  for (const button of runningRow.descendants().filter((element) => element.tagName === 'button')) {
+    assert.match(button.getAttribute('aria-label'), /voice · ep-2026-03-launch/)
+  }
+
+  const cancel = runningRow.descendants().find((element) => element.dataset.action === 'cancel')
+  cancel.fire('click')
+  await settle()
+  const actions = () =>
+    console.requests
+      .filter((request) => request.name === 'queue.cancel' || request.name === 'queue.recover')
+      .map((request) => ({ name: request.name, jobId: request.input.jobId }))
+  assert.deepEqual(actions(), [{ name: 'queue.cancel', jobId: 'run-a' }])
+  // After the answer the Tab reads the queue again: a settled Job must not linger as a ghost row.
+  assert.ok(console.requests.filter((request) => request.name === 'queue.get').length >= 2)
+
+  const recover = runningRow.descendants().find((element) => element.dataset.action === 'recover')
+  recover.fire('click')
+  await settle()
+  assert.deepEqual(actions(), [
+    { name: 'queue.cancel', jobId: 'run-a' },
+    { name: 'queue.recover', jobId: 'run-a' }
+  ])
+})
+
+test('pressing the status bar item lands on Queue, and the Tab draws what the worker holds now', async () => {
+  const console = loadConsole('episodes', unrecoveredQueue())
+  await settle()
+  assert.deepEqual(shown(console), ['episodes'])
+
+  console.posts.get('console.tab')({ tab: 'queue', focus: true })
+  await settle()
+
+  assert.deepEqual(shown(console), ['queue'])
+  // The press is what asks for the queue again, so the Tab never draws a stale answer.
+  assert.equal(console.requests.filter((request) => request.name === 'queue.get').length, 2)
+  assert.equal(console.byId.get('queue-jobs').children.length, 2)
+})
+
+test("a blocked Job says what it waits for, and a failed one says what broke", async () => {
+  const console = loadConsole('queue', blockedAndFailedQueue())
+  await settle()
+
+  const [blocked, failed] = console.byId.get('queue-jobs').children
+  assert.match(blocked.textContent, /blocked/)
+  assert.match(blocked.textContent, /human-review/)
+  assert.match(failed.textContent, /failed/)
+  assert.match(failed.textContent, /avatar-service-down/)
+})
+
+test('a queue change the worker posts redraws the Tab, and an empty queue comes back', async () => {
+  const console = loadConsole('queue', unrecoveredQueue())
+  await settle()
+  assert.equal(console.byId.get('queue-live').hidden, false)
+
+  console.posts.get('queue.changed')(EMPTY_QUEUE)
+  await settle()
+
+  assert.equal(console.byId.get('queue-live').hidden, true)
+  assert.equal(console.byId.get('queue-empty').hidden, false)
+  assert.equal(console.byId.get('queue-jobs').children.length, 0)
 })

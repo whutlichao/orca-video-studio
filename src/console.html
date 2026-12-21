@@ -111,14 +111,29 @@
         tabindex="0"
         hidden
       >
-        <div class="empty">
-          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
-            <path d="M12 4 4 8.5l8 4.5 8-4.5z" />
-            <path d="M4 13l8 4.5 8-4.5" />
-          </svg>
-          <h2>Queue is empty</h2>
-          <p>A Job waits here until its Port is free. One Job runs at a time per Port, so two GPU Jobs never bill at once. No Stage has queued a Job yet.</p>
-          <p class="next">Next: run a Stage, and its Job shows up here with Cancel and a copyable manual command.</p>
+        <div class="queue-panel">
+          <!-- Spec §4.10: the machine-level Ports, their Jobs and the two guards that keep them
+               apart. The empty state is what a person sees until the first Job is asked for. -->
+          <div class="empty" id="queue-empty">
+            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+              <path d="M12 4 4 8.5l8 4.5 8-4.5z" />
+              <path d="M4 13l8 4.5 8-4.5" />
+            </svg>
+            <h2>Queue is empty</h2>
+            <p>A Job waits here until its Port is free. One Job runs at a time per Port, so two GPU Jobs never bill at once. No Stage has queued a Job yet.</p>
+            <p class="next">Next: run a Stage, and its Job shows up here with Cancel and a copyable manual command.</p>
+          </div>
+
+          <div class="queue" id="queue-live" hidden>
+            <p class="reading" id="queue-reading"></p>
+            <div class="ports" aria-label="Ports">
+              <p class="port"><span class="port-label">TTS</span><span class="port-slot" id="queue-port-tts">free</span></p>
+              <p class="port"><span class="port-label">GPU</span><span class="port-slot" id="queue-port-avatar-gpu">free</span></p>
+            </div>
+            <ul class="jobs" id="queue-jobs" aria-label="Jobs"></ul>
+          </div>
+
+          <p class="queue-note" id="queue-note" role="status"></p>
         </div>
       </section>
 

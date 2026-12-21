@@ -199,3 +199,161 @@ body {
 .note {
   color: var(--orca-muted-foreground);
 }
+
+/* The Queue Tab (Spec §4.10): two Port slots, the reading the status bar carries, and one row per
+   Job. The column is capped like the empty state, so a 360px sidebar never has to scroll sideways;
+   a long list scrolls inside the panel instead of pushing the Tabs off the page. */
+.queue-panel {
+  width: min(100%, 340px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.queue .reading {
+  margin: 0;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: break-word;
+}
+
+.ports {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.port {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  background: var(--orca-card);
+  color: var(--orca-card-foreground);
+  font-size: 12px;
+  overflow-wrap: break-word;
+}
+
+.port-label {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--orca-muted-foreground);
+}
+
+.port-slot {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.jobs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--orca-border);
+  border-left-width: 3px;
+  border-radius: var(--orca-radius);
+  background: var(--orca-card);
+  color: var(--orca-card-foreground);
+  min-width: 0;
+}
+
+.job[data-state='running'] {
+  border-left-color: var(--orca-primary);
+}
+
+.job[data-state='blocked'] {
+  border-left-color: var(--orca-accent);
+}
+
+.job[data-state='failed'] {
+  border-left-color: var(--orca-destructive);
+}
+
+.job-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+}
+
+.job-name {
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: break-word;
+}
+
+.job-state {
+  flex: none;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+}
+
+.job-detail {
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: break-word;
+}
+
+.job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.job-action {
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 11px;
+  color: var(--orca-secondary-foreground);
+  background: var(--orca-secondary);
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  cursor: pointer;
+}
+
+.job-action:hover {
+  color: var(--orca-accent-foreground);
+  background: var(--orca-accent);
+}
+
+.job-action:focus-visible {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: 1px;
+}
+
+.queue-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: break-word;
+}

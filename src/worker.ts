@@ -8,6 +8,7 @@ import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
 import { correctIndex, listIndex, scanIndex } from './index.ts'
 import { planPort, probePort, runPort, startRunner } from './ports.ts'
 import type { ConsoleTab } from './protocol.ts'
+import { createQueue, type Queue } from './queue.ts'
 import { cancelRunner, pollRunner, recoverRunner } from './runner.ts'
 import { stageFinish, stagePlan, stageRecover, stageRun, stageStatus } from './stages.ts'
 
@@ -24,6 +25,12 @@ const CONSOLE_TABS: readonly ConsoleTab[] = ['episodes', 'pipeline', 'queue', 'a
 
 /** Resolves with the number this start wrote, so `status.get` never reads a half-written count. */
 let activation: Promise<number> = Promise.resolve(0)
+
+/**
+ * This start's queue, or `null` before the first `activate`. A queue belongs to one worker start:
+ * it owns which Jobs this process may claim, so a restart's queue must not inherit the old claims.
+ */
+let queue: Queue | null = null
 
 /** Storage is a JSON bag: an older build or a hand edit may hold anything, so decode at the read. */
 function decodeActivationCount(stored: unknown): number {
@@ -53,24 +60,15 @@ function countActivation(orca: OrcaWorkerApi): Promise<number> {
 }
 
 /**
- * The reading an empty queue gives. Spec §4.10 maps a running Job to `accent`, a blocked one to
- * `warning` and a failed one to `danger`; with no Job there is nothing to warn about, so `neutral`.
- * It goes out once on activation and only when a reading changes: nothing here reacts to scroll or
- * to a theme, and neither ever reaches a worker.
+ * The status bar item's reading, sent once on activation and then only when the queue's reading
+ * changes (the queue owns that guard; Spec §4.10 guard 3). A host with no status bar — anything but
+ * the desktop app — must not fail the worker, so a refusal is logged and the worker carries on.
  */
-async function showIdleReading(orca: OrcaWorkerApi): Promise<void> {
-  try {
-    await orca.host.call('statusBar.update', {
-      id: STATUS_BAR_ITEM,
-      text: 'Video Studio · Idle',
-      icon: 'layers',
-      tone: 'neutral',
-      tooltip: 'Video Studio · no Episodes yet'
-    })
-  } catch (error: unknown) {
-    // The status bar exists only in the desktop app; a host without one must not fail the worker.
+function reportReading(orca: OrcaWorkerApi): void {
+  if (queue === null) return
+  void queue.publish().catch((error: unknown) => {
     orca.log(`status bar unavailable: ${String(error)}`)
-  }
+  })
 }
 
 /**
@@ -86,7 +84,8 @@ async function focusQueue(orca: OrcaWorkerApi): Promise<void> {
 
 export default function activate(orca: OrcaWorkerApi): void {
   activation = countActivation(orca)
-  void showIdleReading(orca)
+  queue = createQueue(orca, STATUS_BAR_ITEM)
+  reportReading(orca)
   orca.commands.register(QUEUE_FOCUS_COMMAND, () => focusQueue(orca))
 
   orca.panels.handle('status.get', async () => ({ activationCount: await activation }))
@@ -144,10 +143,29 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { ok: true } as const
   })
   orca.panels.handle('runner.recover', async ({ handle }) => ({ handle: await recoverRunner(handle) }))
+
+  orca.panels.handle('queue.get', async () => currentQueue().get())
+  orca.panels.handle('queue.run', async ({ dir, stage, force, runnerId }) =>
+    currentQueue().run({ dir, stage, force, runnerId })
+  )
+  orca.panels.handle('queue.finish', async ({ jobId, result }) => currentQueue().finish({ jobId, result }))
+  orca.panels.handle('queue.progress', async ({ jobId, done, total }) =>
+    currentQueue().progress({ jobId, done, total })
+  )
+  orca.panels.handle('queue.recover', async ({ jobId }) => currentQueue().recover({ jobId }))
+  orca.panels.handle('queue.cancel', async ({ jobId }) => currentQueue().cancel({ jobId }))
+}
+
+/** The queue this worker start owns; a request before `activate` is a bug, not a queue. */
+function currentQueue(): Queue {
+  if (queue === null) throw new Error('the queue is used before activate()')
+  return queue
 }
 
 export function deactivate(): void {
-  // Nothing long-lived is owned yet: Orca drops this worker's handlers, and the activation
-  // count has already landed in storage. Timers, sockets and subscriptions land here.
+  // The queue owns this start's claims and its status bar timer: both end with the worker. What it
+  // stored stays, so the next start picks those Jobs up instead of starting over.
+  queue?.close()
+  queue = null
   activation = Promise.resolve(0)
 }

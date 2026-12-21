@@ -8,18 +8,30 @@ const STATUS_BAR_ID = 'queue'
 /** The command the manifest binds to that item, run when a person presses it. */
 const QUEUE_FOCUS_COMMAND = 'video-studio.queue.focus'
 
+/** The reading an empty queue settles on: the queue reads storage before it can report it. */
+const IDLE_READING = {
+  id: STATUS_BAR_ID,
+  text: 'Video Studio · Idle',
+  tone: 'neutral',
+  tooltip: 'Video Studio · no Job is running or queued'
+}
+
+/** Waits for the worker's first report: the reading comes from storage, so it lands a tick later. */
+async function reported(worker: { host: { callsOf(method: string): readonly unknown[] } }): Promise<void> {
+  const deadline = Date.now() + 1500
+  while (worker.host.callsOf('statusBar.update').length === 0) {
+    if (Date.now() > deadline) assert.fail('the worker never reported the status bar reading')
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
 test('activate() answers the status bar with a legal idle reading', async () => {
   const worker = await mountWorker(main)
+  await reported(worker)
 
   const updates = worker.host.callsOf('statusBar.update')
   assert.equal(updates.length, 1)
-  assert.deepEqual(updates[0], {
-    id: STATUS_BAR_ID,
-    text: 'Video Studio · Idle',
-    icon: 'layers',
-    tone: 'neutral',
-    tooltip: 'Video Studio · no Episodes yet'
-  })
+  assert.deepEqual(updates[0], IDLE_READING)
   // Nothing the worker asked for was refused: the calls match the manifest's access.
   assert.deepEqual(worker.refusals, [])
   await worker.deactivate()
@@ -72,6 +84,7 @@ test('falls back to the first Tab for a stored name this build does not draw, an
 
 test("the status bar item's command lands the console on Queue and tells every open console", async () => {
   const worker = await mountWorker(main)
+  await reported(worker)
   await worker.command(QUEUE_FOCUS_COMMAND)
 
   // One post to the open consoles, and the Tab is remembered for the next open or restart.
@@ -86,6 +99,7 @@ test("the status bar item's command lands the console on Queue and tells every o
 
 test('reports the empty queue once and leaves the reading alone for later panel traffic', async () => {
   const worker = await mountWorker(main)
+  await reported(worker)
   assert.equal(worker.host.callsOf('statusBar.update').length, 1)
 
   await worker.request('status.get')
