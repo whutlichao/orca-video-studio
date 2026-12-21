@@ -1,0 +1,112 @@
+/* The empty-state shell the console and the Episode editor share at M0. Colours and fonts come
+   from Orca's theme variables, so light, dark and a theme switch need no extra work here. */
+:root {
+  color-scheme: light dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  padding: 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-family: var(--orca-font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--orca-foreground);
+  background: var(--orca-background);
+}
+
+.head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.head h1 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.phase {
+  flex: none;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+}
+
+.empty {
+  width: min(100%, 340px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 24px 18px;
+  border: 1px dashed var(--orca-border);
+  border-radius: var(--orca-radius);
+  background: var(--orca-card);
+  color: var(--orca-card-foreground);
+  text-align: center;
+}
+
+.stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty .glyph {
+  width: 22px;
+  height: 22px;
+  margin-bottom: 2px;
+  color: var(--orca-muted-foreground);
+}
+
+.empty h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.empty p {
+  margin: 0;
+  max-width: 30ch;
+  font-size: 12px;
+  color: var(--orca-muted-foreground);
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+}
+
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--orca-muted-foreground);
+}
+
+.dot[data-state='ready'] {
+  background: var(--orca-primary);
+}
+
+.dot[data-state='down'] {
+  background: var(--orca-destructive);
+}

@@ -1,0 +1,159 @@
+// Contract checks for orca-plugin.json: the declarations this ticket promises (Spec §4.5),
+// the reserved slots left empty, the ADR-0002 rule that no persisted name carries a publisher
+// or owner, and Orca's own refusal of an unknown key.
+//
+// `orca plugin test .` runs this in plain Node on the author's machine, so it may read files
+// and run the Orca CLI; nothing here needs Orca's sandbox.
+import { spawnSync } from 'node:child_process'
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const manifestFile = join(root, 'orca-plugin.json')
+const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
+
+/** A manifest path as a file on disk, so a renamed entry cannot pass by accident. */
+const entry = (path) => join(root, path)
+
+test('declares the identity this ticket ships, with no publisher', () => {
+  assert.equal(manifest.manifestVersion, 2)
+  assert.equal(manifest.id, 'video-studio')
+  assert.equal(manifest.name, 'Orca Video Studio')
+  assert.match(manifest.version, /^\d+\.\d+\.\d+$/)
+  assert.equal(manifest.license, 'MIT')
+  assert.equal(manifest.execution, 'trusted-worker')
+  assert.equal(manifest.engines?.orca, '>=1.4.300')
+  assert.equal(manifest.pluginApi, 1)
+  // ADR-0002: Orca derives the publisher from the install source, so writing one is a lie.
+  assert.equal(Object.hasOwn(manifest, 'publisher'), false)
+  // An id starting with `orca-` is reserved for Orca's own catalog.
+  assert.equal(manifest.id.startsWith('orca-'), false)
+  assert.ok(existsSync(entry(manifest.main)), `main ${manifest.main} exists`)
+})
+
+test('asks for the five capabilities and no more', () => {
+  assert.deepEqual(manifest.capabilities, [
+    { kind: 'workspace:read' },
+    { kind: 'storage:own' },
+    { kind: 'settings:own' },
+    { kind: 'notifications:show' },
+    { kind: 'terminal:send' }
+  ])
+})
+
+test('contributes the console panel, the Episode editor and the left status bar item', () => {
+  assert.equal(manifest.contributes.panels.length, 1)
+  const [panel] = manifest.contributes.panels
+  assert.deepEqual(
+    { id: panel.id, title: panel.title, icon: panel.icon, ui: panel.ui, whenHidden: panel.whenHidden },
+    { id: 'console', title: 'Video Studio', icon: 'play', ui: 'html', whenHidden: 'keep' }
+  )
+  assert.ok(existsSync(entry(panel.entry)), `panel entry ${panel.entry} exists`)
+
+  assert.equal(manifest.contributes.customEditors.length, 1)
+  const [editor] = manifest.contributes.customEditors
+  assert.deepEqual(
+    {
+      id: editor.id,
+      title: editor.title,
+      extensions: editor.extensions,
+      priority: editor.priority,
+      frame: editor.frame,
+      contentKind: editor.contentKind
+    },
+    {
+      id: 'episode',
+      title: 'Episode',
+      extensions: ['.video.json'],
+      priority: 'default',
+      frame: 'any',
+      contentKind: 'text'
+    }
+  )
+  assert.ok(existsSync(entry(editor.entry)), `editor entry ${editor.entry} exists`)
+
+  assert.equal(manifest.contributes.statusBarItems.length, 1)
+  const [item] = manifest.contributes.statusBarItems
+  assert.deepEqual(
+    { id: item.id, text: item.text, icon: item.icon, alignment: item.alignment, tone: item.tone },
+    { id: 'queue', text: 'Video Studio · Idle', icon: 'layers', alignment: 'left', tone: 'neutral' }
+  )
+})
+
+test('offers one local MCP server pointed at the entry in this folder', () => {
+  assert.equal(manifest.contributes.mcpServers.length, 1)
+  const [server] = manifest.contributes.mcpServers
+  assert.equal(server.name, 'video-studio')
+  assert.equal(server.command, 'node')
+  assert.deepEqual(server.args, ['src/mcp-entry.mjs'])
+  assert.equal(server.url, undefined, 'a stdio entry, not a remote address')
+  assert.ok(existsSync(entry(server.args[0])), `MCP entry ${server.args[0]} exists`)
+})
+
+test('declares the four hook slots and the two workspace events', () => {
+  assert.deepEqual(manifest.contributes.hooks, [
+    { event: 'terminal.send', onError: 'pass' },
+    { event: 'agent.tool.before', onError: 'pass' },
+    { event: 'agent.tool.after' },
+    { event: 'editor.save.before', onError: 'pass' }
+  ])
+  assert.deepEqual(manifest.contributes.events, [
+    { on: 'workspace.created' },
+    { on: 'workspace.removed' }
+  ])
+})
+
+test('leaves every reserved contribution slot empty', () => {
+  for (const reserved of ['skills', 'agentHarnesses', 'taskSources', 'connections', 'sidebarCards']) {
+    assert.deepEqual(manifest.contributes[reserved], [], reserved)
+  }
+})
+
+test('names no persisted state, path or setting after a publisher', () => {
+  // ADR-0002: a folder install is `local.video-studio` and a published one is
+  // `<owner>.video-studio`, so state named after either would split in two.
+  const shipped = [
+    manifestFile,
+    ...readdirSync(join(root, 'src'), { recursive: true })
+      .map((name) => join(root, 'src', name))
+      .filter((path) => statSync(path).isFile() && !path.includes('.test.'))
+  ]
+  for (const file of shipped) {
+    const text = readFileSync(file, 'utf8')
+    assert.doesNotMatch(text, /\blocal\b/i, `no publisher in ${file}`)
+    assert.doesNotMatch(text, /whutlichao/i, `no owner in ${file}`)
+  }
+})
+
+test('Orca refuses an unknown manifest key', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'video-studio-manifest-'))
+  try {
+    cpSync(root, fixture, {
+      recursive: true,
+      filter: (path) => !/(^|[/\\])(\.git|\.orca|node_modules|\.codegraph)([/\\]|$)/.test(path)
+    })
+    const file = join(fixture, 'orca-plugin.json')
+    const copy = JSON.parse(readFileSync(file, 'utf8'))
+    copy.contributes.bogusSkeletonKey = true
+    writeFileSync(file, JSON.stringify(copy, null, 2))
+
+    const run = spawnSync('orca', ['plugin', 'validate', fixture, '--json'], { encoding: 'utf8' })
+    // 2 is plugin_invalid: the manifest was read and refused, not the folder missing.
+    assert.equal(run.status, 2, run.stderr)
+    const answer = JSON.parse(run.stdout)
+    assert.equal(answer.error.code, 'plugin_invalid')
+    assert.match(answer.error.message, /unknown key "bogusSkeletonKey"/)
+
+    // The same copy without the extra key is the manifest this ticket ships.
+    delete copy.contributes.bogusSkeletonKey
+    writeFileSync(file, JSON.stringify(copy, null, 2))
+    const clean = spawnSync('orca', ['plugin', 'validate', fixture, '--json'], { encoding: 'utf8' })
+    assert.equal(clean.status, 0, clean.stdout)
+  } finally {
+    rmSync(fixture, { recursive: true, force: true })
+  }
+})

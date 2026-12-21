@@ -1,0 +1,73 @@
+{
+  "manifestVersion": 2,
+  "id": "video-studio",
+  "name": "Orca Video Studio",
+  "version": "0.1.0",
+  "description": "The console for the video workflow: Episodes, Stages and acceptance in one place.",
+  "license": "MIT",
+  "execution": "trusted-worker",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "notifications:show" },
+    { "kind": "terminal:send" }
+  ],
+  "contributes": {
+    "panels": [
+      {
+        "id": "console",
+        "title": "Video Studio",
+        "icon": "play",
+        "ui": "html",
+        "entry": "src/console.html",
+        "whenHidden": "keep"
+      }
+    ],
+    "customEditors": [
+      {
+        "id": "episode",
+        "title": "Episode",
+        "extensions": [".video.json"],
+        "entry": "src/episode.html",
+        "contentKind": "text",
+        "frame": "any",
+        "priority": "default"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "queue",
+        "text": "Video Studio · Idle",
+        "icon": "layers",
+        "alignment": "left",
+        "tone": "neutral",
+        "tooltip": "Video Studio · no Episodes yet"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "video-studio",
+        "command": "node",
+        "args": ["src/mcp-entry.mjs"]
+      }
+    ],
+    "hooks": [
+      { "event": "terminal.send", "onError": "pass" },
+      { "event": "agent.tool.before", "onError": "pass" },
+      { "event": "agent.tool.after" },
+      { "event": "editor.save.before", "onError": "pass" }
+    ],
+    "events": [{ "on": "workspace.created" }, { "on": "workspace.removed" }],
+    "skills": [],
+    "agentHarnesses": [],
+    "taskSources": [],
+    "connections": [],
+    "sidebarCards": []
+  }
+}

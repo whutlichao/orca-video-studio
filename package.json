@@ -1,0 +1,13 @@
+{
+  "name": "orca-video-studio",
+  "private": true,
+  "description": "The Orca Video Studio plugin. Orca loads src/ as written, so there is no build step.",
+  "license": "MIT",
+  "scripts": {
+    "types": "orca plugin types .",
+    "typecheck": "orca plugin types . && tsc -p .",
+    "validate": "orca plugin validate . --json",
+    "check": "orca plugin check . --json",
+    "test": "orca plugin test . --json"
+  }
+}

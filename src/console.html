@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Video Studio</title>
+    <link rel="stylesheet" href="./skeleton.css" />
+  </head>
+  <body>
+    <header class="head">
+      <h1>Video Studio</h1>
+      <span class="phase">Idle</span>
+    </header>
+
+    <main class="stage">
+      <section class="empty">
+        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+          <rect x="3" y="5" width="18" height="14" rx="2.5" />
+          <path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none" />
+        </svg>
+        <h2>No Episodes yet</h2>
+        <p>An Episode is one video, from script to delivery. Its Stages and acceptance show up here.</p>
+      </section>
+    </main>
+
+    <footer class="foot">
+      <span id="worker-dot" class="dot"></span>
+      <span id="worker">Starting the worker…</span>
+    </footer>
+
+    <script src="./console.js"></script>
+  </body>
+</html>
