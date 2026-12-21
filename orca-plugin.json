@@ -62,10 +62,10 @@
       }
     ],
     "hooks": [
-      { "event": "terminal.send", "onError": "pass" },
-      { "event": "agent.tool.before", "onError": "pass" },
+      { "event": "terminal.send", "onError": "deny" },
+      { "event": "agent.tool.before", "onError": "deny" },
       { "event": "agent.tool.after" },
-      { "event": "editor.save.before", "onError": "pass" }
+      { "event": "editor.save.before", "onError": "deny" }
     ],
     "events": [{ "on": "workspace.created" }, { "on": "workspace.removed" }],
     "skills": [],

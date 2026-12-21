@@ -150,6 +150,10 @@
           <!-- Spec §4.10's Acceptance Tab: the machine Gates with their readings and evidence, the
                items only a person can sign, the frames the Review Desk plays, and the one click that
                takes a person there. Nothing here is written into the Episode. -->
+          <!-- Spec §4.7.1: the one line a person has to see whether or not an Episode has reached
+               Acceptance — how many of the Preset's red lines are no longer being enforced. -->
+          <p class="relaxed" id="acceptance-relaxed" role="status"></p>
+
           <div class="empty" id="acceptance-empty">
             <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 4l7 3v5c0 4-3 6.5-7 8-4-1.5-7-4-7-8V7z" />
@@ -201,6 +205,32 @@
             <p class="mcp-banner-detail" id="mcp-conflict-detail"></p>
             <p class="mcp-banner-hint" id="mcp-conflict-hint"></p>
           </div>
+
+          <!-- Spec §4.7.1's 红线区: what the four hooks refuse and what they only warn about, the
+               Preset's rules with the switch each one has, the attempts the observation hook
+               recorded, and the boundary sentence that keeps a person from mistaking this for a
+               sandbox. H1–H4 and S1–S3 have no switch here because they have none anywhere. -->
+          <div class="redlines" id="settings-redlines">
+            <h2 class="section-title" id="redlines-title">Red lines</h2>
+            <p class="boundary" id="redline-boundary"></p>
+            <p class="boundary-note" id="redline-save-scope"></p>
+
+            <h3 class="group-title">Hard red lines · refuse</h3>
+            <ul class="rules" id="redline-hard" aria-label="Hard red lines"></ul>
+
+            <h3 class="group-title">Soft red lines · warn only</h3>
+            <ul class="rules" id="redline-soft" aria-label="Soft red lines"></ul>
+
+            <h3 class="group-title">Preset red lines</h3>
+            <ul class="rules" id="redline-preset" aria-label="Preset red lines"></ul>
+
+            <h3 class="group-title">Observed tool calls</h3>
+            <ul class="audit" id="redline-audit" aria-label="Observed tool calls"></ul>
+
+            <p class="reading" id="redline-cache"></p>
+            <p class="redline-note" id="redline-note" role="status"></p>
+          </div>
+
           <div class="empty">
             <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
               <path d="M4 8h16M4 16h16" />

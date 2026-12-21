@@ -40,6 +40,20 @@ const acceptanceFrames = document.getElementById('acceptance-frames')
 const acceptanceNote = document.getElementById('acceptance-note')
 const acceptanceRerun = document.getElementById('acceptance-rerun')
 const acceptanceDesk = document.getElementById('acceptance-desk')
+// Spec §4.7.1: the one reading the Acceptance Tab always shows, whether or not an Episode has
+// reached Acceptance yet — how many of the Preset's red lines a person has relaxed.
+const acceptanceRelaxed = document.getElementById('acceptance-relaxed')
+
+// The Settings Tab's red-line area (Spec §4.7.1, T6): the two fixed layers, the Preset's rules and
+// their switches, the audit of observed tool calls, and the boundary sentence.
+const redlineBoundary = document.getElementById('redline-boundary')
+const redlineSaveScope = document.getElementById('redline-save-scope')
+const redlineHard = document.getElementById('redline-hard')
+const redlineSoft = document.getElementById('redline-soft')
+const redlinePreset = document.getElementById('redline-preset')
+const redlineAudit = document.getElementById('redline-audit')
+const redlineCache = document.getElementById('redline-cache')
+const redlineNote = document.getElementById('redline-note')
 
 // The Settings Tab's MCP port-conflict banner (Spec §4.6.3).
 const mcpConflictBanner = document.getElementById('mcp-conflict-banner')
@@ -459,6 +473,165 @@ async function refreshAcceptance() {
 }
 
 /**
+ * The line the Acceptance Tab always carries (Spec §4.7.1): how many of the Preset's red lines are
+ * no longer enforced. Zero is said plainly rather than left blank, because a person reading the Tab
+ * has to be able to tell "nothing was relaxed" from "this Tab did not ask".
+ */
+function relaxedText(answer) {
+  const count = typeof answer?.relaxedCount === 'number' ? answer.relaxedCount : 0
+  const ids = Array.isArray(answer?.relaxed) ? answer.relaxed : []
+  if (count === 0) return '有 0 条 Preset 规则已放宽 · every Preset red line is still enforced'
+  return `有 ${count} 条 Preset 规则已放宽 · ${ids.join(', ')}`
+}
+
+/** One red line: its id and name, the sentence it answers with, and its switch when it has one. */
+function ruleRow(rule) {
+  const row = document.createElement('li')
+  row.className = 'rule'
+  row.dataset.rule = rule.id
+  row.dataset.layer = rule.layer
+  row.dataset.relaxed = String(rule.relaxed === true)
+
+  const head = document.createElement('div')
+  head.className = 'rule-head'
+  const name = document.createElement('span')
+  name.className = 'rule-name'
+  name.textContent = `${rule.id} · ${rule.title}`
+  const badge = document.createElement('span')
+  badge.className = 'rule-badge'
+  // A hard rule says it cannot be closed; a relaxed Preset rule says exactly that instead.
+  badge.textContent = rule.relaxed === true ? '已放宽' : rule.closable === true ? 'preset' : 'locked'
+  head.appendChild(name)
+  head.appendChild(badge)
+  row.appendChild(head)
+
+  const match = document.createElement('span')
+  match.className = 'rule-match'
+  match.textContent = rule.match
+  row.appendChild(match)
+
+  const message = document.createElement('span')
+  message.className = 'rule-message'
+  message.textContent = rule.message
+  row.appendChild(message)
+
+  if (rule.closable === true) {
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    toggle.className = 'rule-toggle'
+    toggle.dataset.rule = rule.id
+    toggle.setAttribute('aria-pressed', String(rule.enabled === true))
+    toggle.textContent = rule.enabled === true ? 'Relax' : 'Enforce again'
+    toggle.setAttribute('aria-label', `${rule.enabled === true ? 'Relax' : 'Enforce again'} ${rule.id}: ${rule.title}`)
+    toggle.addEventListener('click', () => void setRuleEnabled(rule.id, rule.enabled !== true))
+    row.appendChild(toggle)
+  }
+
+  return row
+}
+
+/** Draws the Settings Tab's red-line area from one `hooks.redlines` answer. */
+function renderRedLines(answer) {
+  const hard = Array.isArray(answer?.hard) ? answer.hard : []
+  const soft = Array.isArray(answer?.soft) ? answer.soft : []
+  const preset = Array.isArray(answer?.preset) ? answer.preset : []
+  redlineBoundary.textContent = answer?.boundary ?? ''
+  redlineSaveScope.textContent = answer?.saveScope ?? ''
+  redlineHard.replaceChildren(...hard.map(ruleRow))
+  redlineSoft.replaceChildren(...soft.map(ruleRow))
+  redlinePreset.replaceChildren(
+    ...(preset.length === 0
+      ? [presetEmptyRow()]
+      : preset.map(ruleRow))
+  )
+  acceptanceRelaxed.textContent = relaxedText(answer)
+}
+
+/** A Preset that declares no red lines is a fact worth printing, not an empty box. */
+function presetEmptyRow() {
+  const row = document.createElement('li')
+  row.className = 'rule rule-empty'
+  row.textContent = 'This Preset declares no red lines, so nothing here can be relaxed.'
+  return row
+}
+
+/** One observed tool call: when, who, what, and what a `before` hook would have made of it. */
+function auditRow(entry) {
+  const row = document.createElement('li')
+  row.className = 'audit-entry'
+  row.dataset.verdict = entry.verdict
+  row.dataset.rule = entry.rule ?? ''
+  const verdict = entry.verdict === 'pass' ? 'observed' : `${entry.verdict} ${entry.rule ?? ''}`.trim()
+  row.textContent = `${entry.at} · ${entry.agent} · ${entry.summary} · ${verdict}`
+  return row
+}
+
+/** Draws what `agent.tool.after` recorded, newest first. An empty list says so. */
+function renderAudit(entries) {
+  const list = Array.isArray(entries) ? entries : []
+  if (list.length === 0) {
+    const row = document.createElement('li')
+    row.className = 'audit-entry audit-empty'
+    row.textContent = 'No tool call has been observed in this worker start.'
+    redlineAudit.replaceChildren(row)
+    return
+  }
+  redlineAudit.replaceChildren(...list.map(auditRow))
+}
+
+/**
+ * What the judgements read (Spec §4.7.2 rule 2): the workspace root and the branches known to have
+ * an upstream. A person seeing a force-push refused needs this to see why.
+ */
+function renderRedLineCache(cache) {
+  const root = cache?.workspaceRoot ?? 'no workspace'
+  const branch = cache?.currentBranch ?? 'no branch'
+  const upstream = Array.isArray(cache?.upstreamBranches) ? cache.upstreamBranches : []
+  redlineCache.textContent =
+    upstream.length === 0
+      ? `${root} · ${branch} · no branch has an upstream`
+      : `${root} · ${branch} · upstream: ${upstream.join(', ')}`
+}
+
+/** Turns one Preset rule off or on, then redraws from the worker: a switch nothing re-read lies. */
+async function setRuleEnabled(id, enabled) {
+  redlineNote.textContent = 'Working…'
+  try {
+    renderRedLines(await orca.plugin.request('hooks.preset.set', { id, enabled }))
+    redlineNote.textContent = enabled ? `${id} is enforced again` : `${id} is relaxed`
+  } catch (error) {
+    redlineNote.textContent = `Could not change ${id} · ${error.code ?? 'error'}`
+    return
+  }
+  await refreshAudit()
+}
+
+async function refreshAudit() {
+  try {
+    const answer = await orca.plugin.request('hooks.audit')
+    renderAudit(answer?.entries)
+  } catch (error) {
+    redlineNote.textContent = `Audit unavailable · ${error.code ?? 'error'}`
+  }
+}
+
+/** Reads the red lines, the audit and the cache: the three readings the Settings Tab draws. */
+async function refreshRedLines() {
+  try {
+    renderRedLines(await orca.plugin.request('hooks.redlines'))
+  } catch (error) {
+    redlineNote.textContent = `Red lines unavailable · ${error.code ?? 'error'}`
+    return
+  }
+  await refreshAudit()
+  try {
+    renderRedLineCache(await orca.plugin.request('hooks.cache.get'))
+  } catch (error) {
+    redlineNote.textContent = `Red-line cache unavailable · ${error.code ?? 'error'}`
+  }
+}
+
+/**
  * Draws one Tab and hides the other four. `remember` asks the worker to keep the pick; `focus`
  * puts keyboard focus there, which is what pressing the status bar item asks the console to do.
  */
@@ -504,6 +677,7 @@ async function refreshConsole() {
     await refreshQueue()
     await refreshAcceptance()
     await refreshMcpStatus()
+    await refreshRedLines()
     setNote('Checked just now')
   } catch (error) {
     markUnavailable(error)
@@ -526,6 +700,7 @@ orca.plugin.on('console.tab', (payload) => {
   selectTab(payload.tab, { focus: payload.focus !== false })
   if (payload.tab === 'queue') void refreshQueue()
   if (payload.tab === 'acceptance') void refreshAcceptance()
+  if (payload.tab === 'acceptance' || payload.tab === 'settings') void refreshRedLines()
 })
 
 // The worker posts the queue whenever a Job starts, settles or is let go; the Tab redraws from it.
@@ -551,3 +726,4 @@ orca.plugin.request('status.get').then(
 void refreshQueue()
 void refreshAcceptance()
 void refreshMcpStatus()
+void refreshRedLines()

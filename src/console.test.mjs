@@ -183,6 +183,90 @@ const STOPPED_MCP = {
   port: 4739
 }
 
+/** The two sentences the red-line area must carry (Spec §4.7.2), as src/hooks.ts writes them. */
+const BOUNDARY = '这是网，不是沙箱：命令经变量间接构造、或在插件看不到的终端里执行时拦不住。'
+const SAVE_SCOPE = '这个 hook 只拦手动保存，不拦自动保存；因此红线不挂在这一处。'
+
+/** One row of a `hooks.redlines` answer. */
+function rule(id, layer, title, closable, extra = {}) {
+  return {
+    id,
+    layer,
+    title,
+    match: `${id} match`,
+    message: `${id} message: what it refuses`,
+    closable,
+    enabled: true,
+    relaxed: false,
+    ...extra
+  }
+}
+
+/**
+ * The red lines a worker answers for a Preset that declares one rule (Spec §4.7.1). H1–H4 and S1–S3
+ * are `closable: false` on purpose: the Tab must not offer a switch the worker would refuse.
+ */
+const NO_RELAXED = {
+  hard: [
+    rule('H1', 'hard', 'Delivery 不可变', false),
+    rule('H2', 'hard', '跨 workspace 写入', false),
+    rule('H3', 'hard', '根目录删除', false),
+    rule('H4', 'hard', '历史改写', false)
+  ],
+  soft: [
+    rule('S1', 'soft', '按名字杀进程', false),
+    rule('S2', 'soft', '未核读数宣告释放', false),
+    rule('S3', 'soft', '易被回收的长驱动', false)
+  ],
+  preset: [rule('no-db-drop', 'preset', 'no-db-drop', true)],
+  relaxed: [],
+  relaxedCount: 0,
+  boundary: BOUNDARY,
+  saveScope: SAVE_SCOPE
+}
+
+/** The same table with two Preset rules a person has already relaxed. */
+const TWO_RELAXED = {
+  ...NO_RELAXED,
+  preset: [
+    rule('no-db-drop', 'preset', 'no-db-drop', true, { enabled: false, relaxed: true }),
+    rule('no-rm-tmp', 'preset', 'no-rm-tmp', true, { enabled: false, relaxed: true })
+  ],
+  relaxed: ['no-db-drop', 'no-rm-tmp'],
+  relaxedCount: 2
+}
+
+/** What the observation hook recorded in this worker start, newest first (Spec §4.7.1 row 3). */
+const AUDIT = {
+  entries: [
+    {
+      at: '2026-12-21T13:00:00.000Z',
+      agent: 'claude',
+      tool: 'Write',
+      workspaceId: 'w1',
+      verdict: 'deny',
+      rule: 'H1',
+      summary: 'Write · deliveries/v2/a.json'
+    },
+    {
+      at: '2026-12-21T12:59:00.000Z',
+      agent: 'claude',
+      tool: 'Read',
+      workspaceId: 'w1',
+      verdict: 'pass',
+      rule: null,
+      summary: 'Read · src/x.ts'
+    }
+  ]
+}
+
+/** The readings the judgements use, as `hooks.cache.get` answers them (Spec §4.7.2 rule 2). */
+const RED_LINE_CACHE = {
+  workspaceRoot: '/Users/apple/workspaces/episode-w',
+  currentBranch: 'main',
+  upstreamBranches: ['main']
+}
+
 /** One Job of a `queue.get` answer, shaped the way src/queue.ts answers it. */
 function job(id, port, state, extra = {}) {
   return {
@@ -297,6 +381,9 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
   let acceptanceAnswer = acceptance
   let mcpAnswer = options.mcp ?? STOPPED_MCP
   let shellAnswer = { opened: true }
+  let redLinesAnswer = options.redLines ?? NO_RELAXED
+  let auditAnswer = options.audit ?? AUDIT
+  let cacheAnswer = options.cache ?? RED_LINE_CACHE
 
   const tabElements = tabs.map((attributes) => new Element('button', attributes))
   const panelElements = panels.map((attributes) => new Element('section', attributes))
@@ -324,10 +411,19 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
     'acceptance-note',
     'acceptance-rerun',
     'acceptance-desk',
+    'acceptance-relaxed',
     'mcp-conflict-banner',
     'mcp-conflict-title',
     'mcp-conflict-detail',
-    'mcp-conflict-hint'
+    'mcp-conflict-hint',
+    'redline-boundary',
+    'redline-save-scope',
+    'redline-hard',
+    'redline-soft',
+    'redline-preset',
+    'redline-audit',
+    'redline-cache',
+    'redline-note'
   ]) {
     const tag = ['refresh', 'acceptance-rerun', 'acceptance-desk'].includes(id) ? 'button' : 'div'
     const attrs = id === 'mcp-conflict-banner' ? { id, hidden: '' } : { id }
@@ -370,6 +466,23 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
           return Promise.resolve({ ok: true, state: name === 'queue.cancel' ? 'cancelled' : 'observing', started: null })
         }
         if (name === 'acceptance.get' || name === 'acceptance.judge') return Promise.resolve(acceptanceAnswer)
+        if (name === 'hooks.redlines') return Promise.resolve(redLinesAnswer)
+        if (name === 'hooks.audit') return Promise.resolve(auditAnswer)
+        if (name === 'hooks.cache.get') return Promise.resolve(cacheAnswer)
+        if (name === 'hooks.preset.set') {
+          const target = redLinesAnswer.preset.find((entry) => entry.id === input.id)
+          if (!target) {
+            return Promise.reject(Object.assign(new Error('no such rule'), { code: 'invalid_params' }))
+          }
+          const preset = redLinesAnswer.preset.map((entry) =>
+            entry.id === input.id
+              ? { ...entry, enabled: input.enabled, relaxed: !input.enabled }
+              : entry
+          )
+          const relaxed = preset.filter((entry) => entry.relaxed).map((entry) => entry.id)
+          redLinesAnswer = { ...redLinesAnswer, preset, relaxed, relaxedCount: relaxed.length }
+          return Promise.resolve(redLinesAnswer)
+        }
         if (name === 'acceptance.sign') {
           if (!acceptanceAnswer.ok) return Promise.reject(Object.assign(new Error('no Episode'), { code: 'no-episode' }))
           const review = acceptanceAnswer.report.review.map((item) =>
@@ -415,6 +528,14 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
     /** What a later `acceptance.get` answers, for the case that changes the Episode mid-run. */
     setAcceptance(next) {
       acceptanceAnswer = next
+    },
+    /** What a later `hooks.redlines` answers, for the case that changes the switches mid-run. */
+    setRedLines(next) {
+      redLinesAnswer = next
+    },
+    /** What a later `hooks.audit` answers, for the case that records a call mid-run. */
+    setAudit(next) {
+      auditAnswer = next
     },
     /** What the browser says when asked to open the Review Desk, for the refusal cases. */
     setShellAnswer(next) {
@@ -509,8 +630,8 @@ test('the refresh button asks the worker again and says how it went', async () =
   console.byId.get('refresh').fire('click')
   await settle()
 
-  // One read of the Tab, one liveness answer, one queue read, one Acceptance read and one MCP
-  // status read on open, and the same five again on the press.
+  // One read of the Tab, one liveness answer, one queue read, one Acceptance read, one MCP status
+  // read and the red-line area's three reads on open, and the same again on the press.
   assert.deepEqual(
     console.requests.map((request) => request.name),
     [
@@ -519,11 +640,17 @@ test('the refresh button asks the worker again and says how it went', async () =
       'queue.get',
       'acceptance.get',
       'mcp.status',
+      'hooks.redlines',
+      'hooks.audit',
+      'hooks.cache.get',
       'console.tab.get',
       'status.get',
       'queue.get',
       'acceptance.get',
-      'mcp.status'
+      'mcp.status',
+      'hooks.redlines',
+      'hooks.audit',
+      'hooks.cache.get'
     ]
   )
   assert.equal(console.byId.get('worker').textContent, 'Worker ready · start 2')
@@ -896,4 +1023,147 @@ test('Settings Tab banner shows port, pid, command and hint on MCP port_conflict
   console.posts.get('mcp.status')({ state: 'listening', host: '127.0.0.1', port: 4739, url: '' })
   await settle()
   assert.equal(console.byId.get('mcp-conflict-banner').hidden, true)
+})
+
+/** What a person reads in an element, the way the frame's `textContent` folds it. */
+function text(element) {
+  return element.textContent
+}
+
+/** The rows of one red-line or audit list: its direct children, in page order. */
+function rowsIn(list) {
+  return list.children
+}
+
+test('the Acceptance Tab always says how many Preset red lines are relaxed, including none', async () => {
+  // Zero is stated, not left blank: a person has to tell "nothing was relaxed" from "not asked".
+  const none = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW, { redLines: NO_RELAXED })
+  await settle()
+  assert.match(text(none.byId.get('acceptance-relaxed')), /有 0 条 Preset 规则已放宽/)
+
+  const two = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW, { redLines: TWO_RELAXED })
+  await settle()
+  const line = text(two.byId.get('acceptance-relaxed'))
+  assert.match(line, /有 2 条 Preset 规则已放宽/)
+  assert.match(line, /no-db-drop/)
+  assert.match(line, /no-rm-tmp/)
+})
+
+test('the Acceptance Tab carries the relaxed count even when no Episode has reached Acceptance', async () => {
+  const console = loadConsole('acceptance', EMPTY_QUEUE, NO_EPISODE, { redLines: TWO_RELAXED })
+  await settle()
+  // The empty state stays, and the count is still there: the line is not part of either state.
+  assert.equal(console.byId.get('acceptance-empty').hidden, false)
+  assert.match(text(console.byId.get('acceptance-relaxed')), /有 2 条 Preset 规则已放宽/)
+})
+
+test('the Settings Tab draws H1–H4 and S1–S3 as locked, names the boundary, and toggles a Preset rule', async () => {
+  const console = loadConsole('settings')
+  await settle()
+
+  const hard = rowsIn(console.byId.get('redline-hard'))
+  assert.deepEqual(
+    hard.map((row) => row.dataset.rule),
+    ['H1', 'H2', 'H3', 'H4']
+  )
+  // A hard red line is drawn as locked and offers no switch at all.
+  assert.deepEqual(
+    hard.map((row) => row.dataset.layer),
+    ['hard', 'hard', 'hard', 'hard']
+  )
+  assert.equal(
+    hard.some((row) => row.children.some((child) => child.className === 'rule-toggle')),
+    false,
+    'a hard red line must have no switch'
+  )
+  assert.match(text(hard[0]), /locked/)
+
+  const soft = rowsIn(console.byId.get('redline-soft'))
+  assert.deepEqual(
+    soft.map((row) => row.dataset.rule),
+    ['S1', 'S2', 'S3']
+  )
+  assert.equal(
+    soft.some((row) => row.children.some((child) => child.className === 'rule-toggle')),
+    false,
+    'a soft red line warns and has no switch either'
+  )
+
+  // 「这是网，不是沙箱」 and the reason a save is only a prompt, both on screen.
+  assert.match(text(console.byId.get('redline-boundary')), /这是网，不是沙箱/)
+  assert.match(text(console.byId.get('redline-save-scope')), /只拦手动保存/)
+
+  // The one closable rule is the Preset's, and its switch reaches the worker.
+  const preset = rowsIn(console.byId.get('redline-preset'))
+  assert.equal(preset.length, 1)
+  assert.equal(preset[0].dataset.rule, 'no-db-drop')
+  const toggle = preset[0].children.find((child) => child.className === 'rule-toggle')
+  assert.ok(toggle, 'a Preset rule has a switch')
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true')
+
+  toggle.fire('click')
+  await settle()
+
+  // The request is made inside the page's own realm, so compare its fields, not its prototype.
+  const set = console.requests
+    .filter((request) => request.name === 'hooks.preset.set')
+    .map((request) => ({ name: request.name, id: request.input.id, enabled: request.input.enabled }))
+  assert.deepEqual(set, [{ name: 'hooks.preset.set', id: 'no-db-drop', enabled: false }])
+  // The Tab redraws from the answer, so the row now says the rule is relaxed.
+  const relaxedRow = rowsIn(console.byId.get('redline-preset')).find((row) => row.dataset.rule === 'no-db-drop')
+  assert.equal(relaxedRow.dataset.relaxed, 'true')
+  assert.match(relaxedRow.textContent, /已放宽/)
+  assert.match(text(console.byId.get('redline-note')), /no-db-drop is relaxed/)
+})
+
+test('the Settings Tab names each observed tool call, and says when there is none', async () => {
+  const console = loadConsole('settings')
+  await settle()
+
+  const entries = rowsIn(console.byId.get('redline-audit'))
+  assert.equal(entries.length, 2)
+  assert.equal(entries[0].dataset.verdict, 'deny')
+  assert.equal(entries[0].dataset.rule, 'H1')
+  assert.match(entries[0].textContent, /deliveries\/v2\/a\.json/)
+  assert.equal(entries[1].dataset.verdict, 'pass')
+  assert.match(entries[1].textContent, /src\/x\.ts/)
+
+  // A worker that observed nothing says so instead of drawing an empty list.
+  console.setAudit({ entries: [] })
+  await console.byId.get('refresh').fire('click')
+  await settle()
+  assert.match(text(console.byId.get('redline-audit')), /No tool call has been observed/)
+})
+
+test('the Settings Tab says what the judgements read, so a refused force-push has a reason on screen', async () => {
+  const console = loadConsole('settings')
+  await settle()
+
+  const reading = text(console.byId.get('redline-cache'))
+  assert.match(reading, /episode-w/)
+  assert.match(reading, /main/)
+  assert.match(reading, /upstream: main/)
+  assert.ok(console.requests.some((request) => request.name === 'hooks.cache.get'))
+})
+
+/**
+ * A workspace whose branches have no upstream is drawn as a sentence, not as an empty list: a
+ * branch nobody has pushed is exactly the case H4 lets through, and the reading has to say so.
+ */
+test('the Settings Tab says when no branch has an upstream, instead of drawing an empty list', async () => {
+  const console = loadConsole('settings', EMPTY_QUEUE, NO_EPISODE, {
+    cache: { workspaceRoot: '/Users/apple/workspaces/episode-w', currentBranch: 'main', upstreamBranches: [] }
+  })
+  await settle()
+  assert.match(text(console.byId.get('redline-cache')), /no branch has an upstream/)
+})
+
+test('keeps the red-line area readable at 360px, switches included', () => {
+  assert.match(css, /\.redlines\s*{[^}]*width:\s*min\(100%,\s*340px\)/)
+  assert.match(css, /\.redlines\s*{[^}]*overflow-y:\s*auto/)
+  // The empty state and the live area both set display, so hidden has to outrank them.
+  assert.match(css, /\.settings-panel \[hidden\]\s*{[^}]*display:\s*none/)
+  // A long rule message wraps instead of widening the column or being cut off.
+  assert.match(css, /\.rule-match,\s*\n?\.rule-message\s*{[^}]*overflow-wrap:\s*anywhere/)
+  assert.match(css, /\.audit-entry\s*{[^}]*overflow-wrap:\s*anywhere/)
 })

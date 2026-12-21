@@ -3,9 +3,19 @@
 // storage. At M0 the worker owns no Episode data: it keeps the status bar item current, remembers
 // which console Tab a person left open, and answers the console's liveness question.
 import type { OrcaWorkerApi } from 'orca/worker'
+import { spawnSync } from 'node:child_process'
 import { adoptEpisode, claimArtifacts } from './adopt.ts'
 import { readAcceptance, recordAcceptance, signReviewItem } from './acceptance.ts'
 import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
+import {
+  BOUNDARY_NOTICE,
+  createRedLines,
+  HARD_RULES,
+  SAVE_SCOPE_NOTE,
+  SOFT_RULES,
+  type RedLineContext,
+  type RedLines
+} from './hooks.ts'
 import { correctIndex, listIndex, scanIndex } from './index.ts'
 import {
   createMcpServer,
@@ -15,7 +25,7 @@ import {
   type McpServerStatus
 } from './mcp-server.ts'
 import { planPort, probePort, runPort, startRunner } from './ports.ts'
-import type { ConsoleTab } from './protocol.ts'
+import type { ConsoleTab, RedLineCacheAnswer, RedLinesAnswer } from './protocol.ts'
 import { createQueue, type Queue } from './queue.ts'
 import {
   planMedia,
@@ -36,8 +46,20 @@ const QUEUE_FOCUS_COMMAND = 'video-studio.queue.focus'
 const ACTIVATION_COUNT = 'lifecycle.activationCount'
 /** The console Tab a person left open; ADR-0002: no publisher in the key either. */
 const CONSOLE_TAB = 'console.tab'
-/** The Tabs the console draws, in its order; `console.tab.get` answers the first when in doubt. */
+/**
+ * The Tabs the console draws, in its order; `console.tab.get` answers the first when in doubt.
+ */
 const CONSOLE_TABS: readonly ConsoleTab[] = ['episodes', 'pipeline', 'queue', 'acceptance', 'settings']
+/** Where the Preset's validated red-line rules are kept, so a restart still draws the table. */
+const RED_LINE_RULES = 'redlines.preset'
+/** Which of them a person relaxed (Spec §4.7.1): `storage:own`, because a switch is a decision. */
+const RED_LINE_RELAXED = 'redlines.preset.relaxed'
+/**
+ * How often the worker re-reads which branches have an upstream (Spec §4.7.2 rule 2). The hook
+ * itself never runs git; it only reads what this refresh last wrote, so the interval is the only
+ * place a branch reading can change.
+ */
+const UPSTREAM_REFRESH_MS = 60_000
 
 /** Resolves with the number this start wrote, so `status.get` never reads a half-written count. */
 let activation: Promise<number> = Promise.resolve(0)
@@ -55,6 +77,21 @@ let mcpStatus: Promise<McpServerStatus> = Promise.resolve({
   host: DEFAULT_MCP_HOST,
   port: DEFAULT_MCP_PORT
 })
+
+/**
+ * This start's red-line engine (Spec §4.7). Its memory lives and dies with the worker: the audit
+ * list and the cache are readings of this start, while the Preset's rules and the switches a
+ * person set are restored from storage.
+ */
+let redLines: RedLines | null = null
+/** The periodic cache refresh, so a branch that gained an upstream is refused without a restart. */
+let refreshTimer: unknown = null
+/**
+ * Resolves once this start's Preset and switches are back from storage. Every read and every
+ * switch waits on it, so a console that opens the instant the worker starts never draws an empty
+ * table that is about to be filled — and never reports 「0 条已放宽」 for a Preset it has not read.
+ */
+let restored: Promise<void> = Promise.resolve()
 
 function resolveMcpPort(): number {
   const raw = process.env['ORCA_VIDEO_STUDIO_MCP_PORT']
@@ -142,6 +179,105 @@ async function reportMcpProblem(orca: OrcaWorkerApi, status: McpServerStatus): P
 async function focusQueue(orca: OrcaWorkerApi): Promise<void> {
   await orca.storage.set(CONSOLE_TAB, 'queue')
   orca.panels.post('console.tab', { tab: 'queue', focus: true })
+}
+
+/** A storage bag a hand edit or an older build may have filled with anything: decode at the read. */
+function decodeRelaxed(stored: unknown): string[] {
+  return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string') : []
+}
+
+/**
+ * Which branches in that repository have an upstream, asked of git — the one reading H4 needs and
+ * cannot take inside a hook (Spec §4.7.2 rule 2). One process for the whole repository, not one per
+ * branch, and a repository git refuses to read answers `[]` rather than a guess.
+ */
+function upstreamBranchesAt(root: string): string[] {
+  const run = spawnSync(
+    'git',
+    ['-C', root, 'for-each-ref', '--format=%(refname:short)%09%(upstream:short)', 'refs/heads'],
+    { encoding: 'utf8', timeout: 2_000 }
+  )
+  if (run.status !== 0) return []
+  const branches: string[] = []
+  for (const line of run.stdout.split('\n')) {
+    const [branch, upstream] = line.split('\t')
+    if (branch === undefined || upstream === undefined) continue
+    if (branch.trim() === '' || upstream.trim() === '') continue
+    branches.push(branch.trim())
+  }
+  return branches
+}
+
+/** The two readings a judgement uses, as a panel may read them (Spec §4.7.2's cache rule). */
+function cacheAnswer(context: RedLineContext): RedLineCacheAnswer {
+  return {
+    workspaceRoot: context.workspaceRoot,
+    currentBranch: context.currentBranch,
+    upstreamBranches: [...context.upstreamBranches]
+  }
+}
+
+/**
+ * Refills the cache from what Orca and git answer, so no hook ever has to ask (Spec §4.7.2 rule 2).
+ * Called on activation, on `workspace.created`, on demand from the Settings Tab, and on a timer.
+ */
+async function refreshRedLineCache(
+  orca: OrcaWorkerApi,
+  lines: RedLines
+): Promise<RedLineCacheAnswer> {
+  const context = await orca.host.call('workspace.readContext', undefined)
+  if (context?.workspaceId === undefined) return cacheAnswer(lines.cache.read())
+  const listed = await orca.host.call('workspace.list', { includeStatus: false })
+  const entry = listed.workspaces.find((workspace) => workspace.id === context.workspaceId)
+  if (entry === undefined) return cacheAnswer(lines.cache.read())
+  lines.cache.remember({ workspaceId: entry.id, path: entry.path, branch: entry.branch })
+  lines.cache.setBranches({
+    workspaceId: entry.id,
+    currentBranch: entry.branch,
+    upstreamBranches: upstreamBranchesAt(entry.path)
+  })
+  return cacheAnswer(lines.cache.read(entry.id))
+}
+
+/** What the Settings Tab's red-line area draws, from the engine that holds it (Spec §4.7.1). */
+function redLineAnswer(lines: RedLines): RedLinesAnswer {
+  const preset = lines.preset()
+  return {
+    hard: HARD_RULES.map((rule) => ({ ...rule })),
+    soft: SOFT_RULES.map((rule) => ({ ...rule })),
+    preset: preset.rules,
+    relaxed: preset.relaxed,
+    relaxedCount: preset.relaxedCount,
+    boundary: BOUNDARY_NOTICE,
+    saveScope: SAVE_SCOPE_NOTE
+  }
+}
+
+/**
+ * Puts back the Preset's rules and the switches a person set, before the first hook can run. Reads
+ * only: a worker start with nothing stored writes nothing, so storage says only what a person said.
+ */
+async function restoreRedLines(orca: OrcaWorkerApi, lines: RedLines): Promise<void> {
+  const stored = await orca.storage.get(RED_LINE_RULES)
+  if (stored !== null) lines.loadPreset(stored)
+  for (const id of decodeRelaxed(await orca.storage.get(RED_LINE_RELAXED))) {
+    lines.setPresetEnabled(id, false)
+  }
+}
+
+/** Keeps the table and the switches where a restart can find them (Spec §4.7.1's 已放宽). */
+async function persistRedLines(orca: OrcaWorkerApi, lines: RedLines): Promise<void> {
+  const preset = lines.preset()
+  await orca.storage.set(
+    RED_LINE_RULES,
+    preset.rules.map((rule) => ({
+      id: rule.id,
+      match: rule.match,
+      message: rule.message,
+      enabled: rule.enabled
+    }))
+  )
+  await orca.storage.set(RED_LINE_RELAXED, preset.relaxed)
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -254,6 +390,78 @@ export default function activate(orca: OrcaWorkerApi): void {
       typeof document === 'object' && document !== null && !Array.isArray(document) ? document : {}
     return rerenderShots(await reviewScope(orca, dir, review), doc, { notes, neighbors })
   })
+
+  // Spec §4.7.1's four hooks. Each handler answers before it notifies (Spec §4.7.2 rule 1), and the
+  // judgement path reads only `lines.cache`: the workspace root and the upstream readings are
+  // filled in below, outside every hook, so a hook never runs git, lsof or a network call.
+  const lines = createRedLines({
+    log: (message) => orca.log(message),
+    notify: (title, body) => orca.host.call('notifications.show', { title, body })
+  })
+  redLines = lines
+  orca.hooks.on('terminal.send', (event) => lines.terminalSend(event))
+  orca.hooks.on('agent.tool.before', (event) => lines.toolBefore(event))
+  orca.hooks.on('agent.tool.after', (event) => lines.toolAfter(event))
+  orca.hooks.on('editor.save.before', (event) => lines.saveBefore(event))
+
+  // The cache's two doors (Spec §4.7.2 rule 2): a workspace appearing or going away, and a timer.
+  // Both are outside the hook budget, so a slow `git` here can never delay a judgement.
+  orca.events.on('workspace.created', (event) => {
+    lines.cache.remember({
+      workspaceId: event.workspaceId,
+      path: event.path,
+      branch: event.branch
+    })
+    lines.cache.setBranches({
+      workspaceId: event.workspaceId,
+      currentBranch: event.branch,
+      upstreamBranches: upstreamBranchesAt(event.path)
+    })
+  })
+  orca.events.on('workspace.removed', (event) => lines.cache.forget(event.workspaceId))
+  const timer: unknown = setInterval(() => {
+    void refreshRedLineCache(orca, lines).catch((error: unknown) => {
+      orca.log(`red-line cache refresh failed: ${String(error)}`)
+    })
+  }, UPSTREAM_REFRESH_MS)
+  // A plugin's refresh timer must never be the reason a Node process stays alive, which is what a
+  // test run would notice: unref where the runtime has it, and `deactivate` clears it anyway.
+  ;(timer as { unref?: () => void }).unref?.()
+  refreshTimer = timer
+
+  restored = restoreRedLines(orca, lines).catch((error: unknown) => {
+    orca.log(`red-line Preset could not be restored: ${String(error)}`)
+  })
+  void refreshRedLineCache(orca, lines).catch((error: unknown) => {
+    orca.log(`red-line cache could not be filled: ${String(error)}`)
+  })
+
+  orca.panels.handle('hooks.redlines', async () => {
+    await restored
+    return redLineAnswer(currentRedLines())
+  })
+  orca.panels.handle('hooks.preset.set', async ({ id, enabled }) => {
+    await restored
+    const engine = currentRedLines()
+    if (engine.setPresetEnabled(id, enabled) === undefined) {
+      throw invalidParams(`${id} is not one of the Preset's red lines, so it has no switch.`)
+    }
+    await persistRedLines(orca, engine)
+    return redLineAnswer(engine)
+  })
+  orca.panels.handle('hooks.preset.load', async ({ redLines: rules }) => {
+    await restored
+    const engine = currentRedLines()
+    const loaded = engine.loadPreset(rules)
+    if (!loaded.ok) throw invalidParams(loaded.error.message)
+    await persistRedLines(orca, engine)
+    return redLineAnswer(engine)
+  })
+  orca.panels.handle('hooks.audit', async () => ({ entries: currentRedLines().audit() }))
+  orca.panels.handle('hooks.cache.get', async () => cacheAnswer(currentRedLines().cache.read()))
+  orca.panels.handle('hooks.cache.refresh', async () =>
+    refreshRedLineCache(orca, currentRedLines())
+  )
 }
 
 /** The queue this worker start owns; a request before `activate` is a bug, not a queue. */
@@ -262,12 +470,25 @@ function currentQueue(): Queue {
   return queue
 }
 
+/** The red lines this worker start owns; a request before `activate` is a bug too. */
+function currentRedLines(): RedLines {
+  if (redLines === null) throw new Error('the red lines are used before activate()')
+  return redLines
+}
+
 export function deactivate(): Promise<void> {
   // The queue owns this start's claims and its status bar timer: both end with the worker. What it
   // stored stays, so the next start picks those Jobs up instead of starting over.
   queue?.close()
   queue = null
   activation = Promise.resolve(0)
+  // The cache refresh ends with the worker; the audit list and the cache it read go with it too.
+  if (refreshTimer !== null) {
+    clearInterval(refreshTimer as number)
+    refreshTimer = null
+  }
+  redLines = null
+  restored = Promise.resolve()
   const server = mcpServer
   mcpServer = null
   mcpStatus = Promise.resolve({ state: 'stopped', host: DEFAULT_MCP_HOST, port: resolveMcpPort() })
