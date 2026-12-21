@@ -4,6 +4,7 @@
 // which console Tab a person left open, and answers the console's liveness question.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { adoptEpisode, claimArtifacts } from './adopt.ts'
 import { readAcceptance, recordAcceptance, signReviewItem } from './acceptance.ts'
 import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
@@ -24,6 +25,7 @@ import {
   type McpServer,
   type McpServerStatus
 } from './mcp-server.ts'
+import type { ToolContext } from './mcp-tools.ts'
 import { planPort, probePort, runPort, startRunner } from './ports.ts'
 import type { ConsoleTab, RedLineCacheAnswer, RedLinesAnswer } from './protocol.ts'
 import { createQueue, type Queue } from './queue.ts'
@@ -98,6 +100,24 @@ function resolveMcpPort(): number {
   if (!raw) return DEFAULT_MCP_PORT
   const parsed = Number.parseInt(raw, 10)
   return Number.isInteger(parsed) && parsed >= 0 && parsed <= 65535 ? parsed : DEFAULT_MCP_PORT
+}
+
+/**
+ * What the MCP surface reads (Spec §4.6.3: one process hosts the server and the queue): this worker
+ * start's storage and the queue it owns, so a tool call sees the Jobs the console queued and the
+ * index a scan wrote — never a second, empty store beside them. `root` stays the environment's
+ * answer, so a deployment that names none still answers `root-unknown` instead of guessing a folder.
+ *
+ * The queue is the instance this start made, not whatever the module holds now: a request that races
+ * `deactivate()` still reads the Jobs that start settled, instead of throwing on a queue that is gone.
+ */
+function toolContext(orca: OrcaWorkerApi, startedQueue: Queue): ToolContext {
+  return {
+    storage: orca.storage,
+    root: process.env['ORCA_VIDEO_STUDIO_ROOT'] ?? null,
+    pluginDir: fileURLToPath(new URL('..', import.meta.url)),
+    queue: { get: () => startedQueue.get() }
+  }
 }
 
 /** Storage is a JSON bag: an older build or a hand edit may hold anything, so decode at the read. */
@@ -291,7 +311,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   reportReading(orca)
 
   const mcpPort = resolveMcpPort()
-  const server = createMcpServer({ host: DEFAULT_MCP_HOST, port: mcpPort })
+  const server = createMcpServer({
+    host: DEFAULT_MCP_HOST,
+    port: mcpPort,
+    context: toolContext(orca, currentQueue())
+  })
   mcpServer = server
   mcpStatus = server.start().then(async (status) => {
     await reportMcpProblem(orca, status)
