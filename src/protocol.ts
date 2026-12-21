@@ -3,6 +3,7 @@
 import type { AdoptAnswer, AdoptInput, ClaimArtifactsAnswer, ClaimArtifactsInput } from './adopt.ts'
 import type { AcceptanceAnswer, AcceptanceSignAnswer } from './acceptance.ts'
 import type { DescriptorMigrateAnswer, DescriptorReadAnswer, DescriptorWriteAnswer } from './descriptor.ts'
+import type { AuditEntry, RedLine } from './hooks.ts'
 import type { IndexCorrectAnswer, IndexKind, IndexListAnswer, IndexScanAnswer } from './index.ts'
 import type { McpServerStatus } from './mcp-server.ts'
 import type {
@@ -46,6 +47,35 @@ import type {
  * with an empty state; a name outside this list is not a Tab this build draws.
  */
 export type ConsoleTab = 'episodes' | 'pipeline' | 'queue' | 'acceptance' | 'settings'
+
+/**
+ * The Settings Tab's red-line area (Spec §4.7.1, T6): the rules compiled into the plugin, the
+ * Preset's rules with their switches, how many of those are relaxed, and the two sentences that
+ * keep a person from over-trusting them.
+ */
+export type RedLinesAnswer = {
+  /** H1–H4: `closable: false`, and nothing in the console offers a switch for them. */
+  hard: RedLine[]
+  /** S1–S3: warn only, also never closable. */
+  soft: RedLine[]
+  /** The Preset's rules, each with its switch's current position. */
+  preset: RedLine[]
+  /** The ids a person has relaxed, and how many there are: the Acceptance Tab's 「有 N 条…已放宽」. */
+  relaxed: string[]
+  relaxedCount: number
+  /** 「这是网，不是沙箱」 (Spec §4.7.2). */
+  boundary: string
+  /** Why `editor.save.before` is a prompt and not a wall (Spec §4.7.2 rule 3). */
+  saveScope: string
+}
+
+/** What the hooks read, as the worker's cache holds it right now. */
+export type RedLineCacheAnswer = {
+  workspaceRoot: string | null
+  currentBranch: string | null
+  /** Branches the last refresh found an upstream for: what H4 refuses to force-push. */
+  upstreamBranches: string[]
+}
 
 declare module 'orca' {
   interface PluginRequests {
@@ -358,6 +388,47 @@ declare module 'orca' {
       }
       output: RerenderAnswer
     }
+
+    /**
+     * The Settings Tab's red-line area (Spec §4.7.1, T6): H1–H4 (read-only), S1–S3 (warn only), the
+     * Preset's rules with their per-rule switches, the count of relaxed ones, and the two sentences
+     * that say what this is — 「这是网，不是沙箱」 and why a save is only the last prompt. Reading
+     * costs no write, so the Tab asks on every open and after every switch.
+     */
+    'hooks.redlines': { input: Record<string, never>; output: RedLinesAnswer }
+
+    /**
+     * Turns one of the Preset's rules off or on (Spec §4.7.1's 逐条可关). The switch position is
+     * kept in this plugin's storage, so a restart still reports the same 「有 N 条…已放宽」. An id
+     * that is not one of the Preset's rules — H1–H4 above all — is refused with `invalid_params`:
+     * a hard red line has no switch to flip.
+     */
+    'hooks.preset.set': { input: { id: string; enabled: boolean }; output: RedLinesAnswer }
+
+    /**
+     * Loads a Preset's `preset.json.redLines[]` as data (Spec §4.7.1). A rule whose `id` collides
+     * with H1–H4, a duplicate id, a missing field or a pattern that will not compile is refused
+     * at this door with `invalid_params`, before the judgement path could ever meet it.
+     */
+    'hooks.preset.load': { input: { redLines: JsonValue }; output: RedLinesAnswer }
+
+    /**
+     * What `agent.tool.after` observed, newest first (Spec §4.7.1 row 3). In memory only: the audit
+     * is a reading of this worker start, never a file and never a storage key.
+     */
+    'hooks.audit': { input: Record<string, never>; output: { entries: AuditEntry[] } }
+
+    /**
+     * The cache H4 and H2 judge against, as the worker holds it. Reading it in the Settings Tab is
+     * how a person can see *why* a force-push was refused: it names the branch with the upstream.
+     */
+    'hooks.cache.get': { input: Record<string, never>; output: RedLineCacheAnswer }
+
+    /**
+     * Reads the workspace list and asks `git` which branches have an upstream, outside the hook
+     * (Spec §4.7.2 rule 2: the judgement path only reads what this refresh filled in).
+     */
+    'hooks.cache.refresh': { input: Record<string, never>; output: RedLineCacheAnswer }
   }
 
   /** What the worker pushes to open consoles; the status bar item's command is the only sender. */

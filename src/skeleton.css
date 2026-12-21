@@ -761,3 +761,186 @@ body {
   color: var(--orca-muted-foreground);
   overflow-wrap: break-word;
 }
+
+/* The Settings Tab's red-line area (Spec §4.7.1, T6). Same column discipline as the Acceptance and
+   Queue Tabs: a rule message is longer than 360px the moment it refuses to wrap, and the whole
+   area scrolls inside the panel rather than widening the sidebar. */
+.redlines {
+  width: min(100%, 340px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+/* The boundary sentence is the one thing here a person must not miss: 这是网，不是沙箱. It is drawn
+   as a callout rather than muted body text for exactly that reason. */
+.boundary {
+  margin: 0;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--orca-card-foreground);
+  background: var(--orca-muted);
+  border: 1px solid var(--orca-border);
+  border-left: 3px solid var(--orca-accent);
+  border-radius: var(--orca-radius);
+  overflow-wrap: anywhere;
+}
+
+.boundary-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.group-title {
+  margin: 4px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orca-foreground);
+}
+
+.rules,
+.audit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+
+.rule {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  min-width: 0;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  background: var(--orca-card);
+  color: var(--orca-card-foreground);
+  font-size: 12px;
+}
+
+/* A hard red line refuses, a soft one only warns, and a relaxed Preset rule is no longer enforced:
+   three states, three left borders, so the layer is visible before any word is read. */
+.rule[data-layer='hard'] {
+  border-left: 3px solid var(--orca-destructive);
+}
+
+.rule[data-layer='soft'] {
+  border-left: 3px solid var(--orca-accent);
+}
+
+.rule[data-layer='preset'] {
+  border-left: 3px solid var(--orca-primary);
+}
+
+.rule[data-relaxed='true'] {
+  border-left-color: var(--orca-muted-foreground);
+  opacity: 0.85;
+}
+
+.rule-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rule-name {
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rule-badge {
+  flex: 0 0 auto;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--orca-muted-foreground);
+}
+
+.rule[data-relaxed='true'] .rule-badge {
+  color: var(--orca-accent-foreground);
+}
+
+.rule-match,
+.rule-message {
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.rule-toggle {
+  align-self: flex-start;
+  margin-top: 2px;
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 8px;
+  color: var(--orca-foreground);
+  background: var(--orca-secondary);
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  cursor: pointer;
+}
+
+.rule-toggle:hover {
+  background: var(--orca-muted);
+}
+
+.rule-toggle:focus-visible {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: 1px;
+}
+
+.rule-empty,
+.audit-empty {
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+.audit-entry {
+  padding: 6px 8px;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  overflow-wrap: anywhere;
+}
+
+/* A call the hooks would have refused is worth a colour of its own; a pass stays quiet. */
+.audit-entry[data-verdict='deny'] {
+  border-left: 3px solid var(--orca-destructive);
+  color: var(--orca-card-foreground);
+}
+
+.audit-entry[data-verdict='warn'] {
+  border-left: 3px solid var(--orca-accent);
+  color: var(--orca-card-foreground);
+}
+
+.redline-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
+/* The Acceptance Tab's always-on relaxed count (Spec §4.7.1). It sits above both the empty state
+   and the live panel, so a person sees it whether or not an Episode has reached Acceptance. */
+.relaxed {
+  margin: 0;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: anywhere;
+}

@@ -45,12 +45,13 @@ declare module 'node:child_process' {
   /**
    * Runs a program to completion and collects its output. The T9 case asks `git status` this way,
    * which is a question with an answer rather than a change to the repository, and a Port's
-   * `probe()` asks a Provider whether it is there at all.
+   * `probe()` asks a Provider whether it is there at all. `cwd` is what a test that builds a real
+   * repository needs: without it every command would run in whichever folder the runner started in.
    */
   export function spawnSync(
     command: string,
     args?: readonly string[],
-    options?: { encoding: 'utf8'; timeout?: number }
+    options?: { encoding: 'utf8'; timeout?: number; cwd?: string }
   ): SpawnSyncResult
 
   /** The parts of a child process the inline tier drives: start it, read it, stop it. */

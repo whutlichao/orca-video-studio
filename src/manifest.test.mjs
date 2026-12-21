@@ -102,12 +102,16 @@ test('offers one local MCP server pointed at the entry in this folder', () => {
   assert.ok(existsSync(entry(server.args[0])), `MCP entry ${server.args[0]} exists`)
 })
 
-test('declares the four hook slots and the two workspace events', () => {
+test('declares the four hook slots, fails closed on the three that refuse, and the two events', () => {
+  // Spec §4.7.1: H1–H4 are compiled in and cannot be turned off, so the three hooks that refuse a
+  // command declare `onError: "deny"`. A hook that times out or throws is then treated as refusing,
+  // which is the whole point of a hard red line. `agent.tool.after` only observes, so it declares
+  // no `onError` at all: there is nothing for it to refuse.
   assert.deepEqual(manifest.contributes.hooks, [
-    { event: 'terminal.send', onError: 'pass' },
-    { event: 'agent.tool.before', onError: 'pass' },
+    { event: 'terminal.send', onError: 'deny' },
+    { event: 'agent.tool.before', onError: 'deny' },
     { event: 'agent.tool.after' },
-    { event: 'editor.save.before', onError: 'pass' }
+    { event: 'editor.save.before', onError: 'deny' }
   ])
   assert.deepEqual(manifest.contributes.events, [
     { on: 'workspace.created' },
