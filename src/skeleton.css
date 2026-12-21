@@ -569,3 +569,144 @@ body {
   flex-wrap: wrap;
   gap: 4px;
 }
+
+/* Native Review Desk editor (Spec §4.9.1, M2-2): reuses the existing --orca-* tokens only. */
+.review-desk {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.conflicts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--orca-destructive);
+  border-left-width: 3px;
+  border-radius: var(--orca-radius);
+  background: var(--orca-card);
+  color: var(--orca-card-foreground);
+}
+
+.conflicts[hidden] {
+  display: none;
+}
+
+.conflicts-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.conflicts-head h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--orca-destructive);
+}
+
+#conflict-count {
+  font-weight: 700;
+  color: var(--orca-destructive);
+}
+
+.conflict-list,
+.shots,
+.notes,
+.rerender {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conflict-item,
+.shot,
+.note-row,
+.rerender-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  background: var(--orca-card);
+  color: var(--orca-card-foreground);
+  min-width: 0;
+}
+
+.conflict-item {
+  border-left: 3px solid var(--orca-destructive);
+}
+
+.conflict-actions,
+.note-actions,
+.note-create,
+.rerender-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.shot-head,
+.note-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.shot-id,
+.note-id {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.shot-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--orca-accent);
+  border-radius: var(--orca-radius);
+  background: var(--orca-accent);
+  color: var(--orca-accent-foreground);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.shot-media,
+.note-media {
+  min-width: 0;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+}
+
+.shot-media video,
+.shot-media img,
+.note-media img {
+  display: block;
+  max-width: 100%;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+}
+
+.note-row[data-deleted='true'] {
+  opacity: 0.7;
+  text-decoration: line-through;
+}
+
+.note-create input,
+.note-create select {
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 6px;
+  color: var(--orca-foreground);
+  background: var(--orca-background);
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+}

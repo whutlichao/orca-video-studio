@@ -79,7 +79,21 @@ declare module 'node:path' {
   export function dirname(path: string): string
   export function basename(path: string, suffix?: string): string
   export function isAbsolute(path: string): boolean
+  /** The media bridge tells an mp4 from a png by its suffix, never by reading it. */
+  export function extname(path: string): string
   export const sep: string
+}
+
+declare module 'node:vm' {
+  /**
+   * Runs a frame script against a stand-in DOM, which is how the console's tests (T8) and this
+   * editor's tests reach the page a person sees without a browser.
+   */
+  export function runInNewContext(
+    code: string,
+    context?: Record<string, unknown>,
+    options?: { filename?: string; timeout?: number }
+  ): unknown
 }
 
 declare module 'node:crypto' {
@@ -108,6 +122,11 @@ declare module 'node:url' {
 declare const Buffer: {
   from(bytes: Uint8Array): { toString(encoding: 'base64'): string }
   from(text: string, encoding: 'base64'): Uint8Array
+  /** A zero-filled buffer a test fills with deterministic bytes, so a fixture is the same twice. */
+  alloc(length: number): Uint8Array
 }
+
+/** A test fixture's bytes: the same shape `Buffer.alloc` answers with. */
+declare type Buffer = Uint8Array
 
 declare const process: { env: Record<string, string | undefined> }

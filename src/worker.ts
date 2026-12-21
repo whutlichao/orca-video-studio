@@ -10,6 +10,14 @@ import { correctIndex, listIndex, scanIndex } from './index.ts'
 import { planPort, probePort, runPort, startRunner } from './ports.ts'
 import type { ConsoleTab } from './protocol.ts'
 import { createQueue, type Queue } from './queue.ts'
+import {
+  planMedia,
+  readMediaChunk,
+  readReviewFolder,
+  rerenderShots,
+  type MediaScope,
+  type ReviewDocument
+} from './review-editor.ts'
 import { cancelRunner, pollRunner, recoverRunner } from './runner.ts'
 import { stageFinish, stagePlan, stageRecover, stageRun, stageStatus } from './stages.ts'
 
@@ -168,6 +176,23 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('acceptance.sign', async (input) =>
     signReviewItem(input?.dir, input?.item ?? '', input?.signed === true, orca.storage)
   )
+
+  // The native review desk (Spec §4.9.1, M2-2): the Media Bridge carries bytes, the review folder is
+  // read and never written, and a Rerender names only the Shots its Notes touch.
+  orca.panels.handle('media.meta', async ({ dir, review, target }) =>
+    planMedia(await reviewScope(orca, dir, review), target)
+  )
+  orca.panels.handle('media.chunk', async ({ dir, review, target, index }) =>
+    readMediaChunk(await reviewScope(orca, dir, review), target, index)
+  )
+  orca.panels.handle('review.picture', async (input) =>
+    readReviewFolder(await reviewScope(orca, input?.dir, input?.review ?? null))
+  )
+  orca.panels.handle('review.rerender', async ({ dir, review, document, notes, neighbors }) => {
+    const doc: ReviewDocument =
+      typeof document === 'object' && document !== null && !Array.isArray(document) ? document : {}
+    return rerenderShots(await reviewScope(orca, dir, review), doc, { notes, neighbors })
+  })
 }
 
 /** The queue this worker start owns; a request before `activate` is a bug, not a queue. */
@@ -182,4 +207,24 @@ export function deactivate(): void {
   queue?.close()
   queue = null
   activation = Promise.resolve(0)
+}
+
+/**
+ * Where a media or review request resolves against: the Episode folder a test names, else the
+ * focused workspace, whose path is the only absolute path this module ever learns (ADR-0007).
+ */
+async function reviewScope(
+  orca: OrcaWorkerApi,
+  dir?: string,
+  review?: string | null
+): Promise<MediaScope> {
+  const root = dir ?? (await focusedWorkspacePath(orca))
+  return { root, reviewFolder: typeof review === 'string' && review !== '' ? review : null }
+}
+
+async function focusedWorkspacePath(orca: OrcaWorkerApi): Promise<string | null> {
+  const context = await orca.host.call('workspace.readContext', undefined)
+  if (context?.workspaceId === undefined) return null
+  const listed = await orca.host.call('workspace.list', { includeStatus: false })
+  return listed.workspaces.find((entry) => entry.id === context.workspaceId)?.path ?? null
 }
