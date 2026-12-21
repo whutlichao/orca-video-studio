@@ -91,6 +91,34 @@ function startStubWorker() {
   })
 }
 
+/** A worker that answers the entry's probe, then fails: up, but not answering with a message. */
+function startFailingWorker() {
+  const server = createServer((req, res) => {
+    let body = ''
+    req.setEncoding('utf8')
+    req.on('data', (chunk) => {
+      body += chunk
+    })
+    req.on('end', () => {
+      const msg = JSON.parse(body)
+      if (msg.id === '__probe__') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }))
+        return
+      }
+      res.writeHead(500, { 'Content-Type': 'text/plain' })
+      res.end('boom')
+    })
+  })
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address()
+      resolve({ port: addr.port, close: () => new Promise((done) => server.close(() => done())) })
+    })
+  })
+}
+
 test('answers the handshake and offers an empty tool list in degraded fallback mode', async () => {
   const { replies, stderr } = await converse(
     [
@@ -168,6 +196,25 @@ test('forwards stdio JSON-RPC to the worker HTTP endpoint when reachable without
     })
     assert.doesNotMatch(stderr, /运行在降级模式/)
     assert.deepEqual(worker.seenMethods, ['ping', 'ping', 'notifications/initialized', 'tools/list'])
+  } finally {
+    await worker.close()
+  }
+})
+
+test('reports a live worker that answers without a message instead of answering in its place', async () => {
+  const worker = await startFailingWorker()
+  try {
+    const { replies, stderr } = await converse(
+      [{ jsonrpc: '2.0', id: 20, method: 'ping' }],
+      { ORCA_VIDEO_STUDIO_MCP_PORT: String(worker.port) }
+    )
+
+    // The worker is up, so this is not the degraded mode: no 降级 line, and no local ping result.
+    assert.equal(replies.length, 1)
+    assert.equal(replies[0].id, 20)
+    assert.equal(replies[0].error.code, -32603)
+    assert.match(replies[0].error.message, /HTTP 500/)
+    assert.doesNotMatch(stderr, /运行在降级模式/)
   } finally {
     await worker.close()
   }

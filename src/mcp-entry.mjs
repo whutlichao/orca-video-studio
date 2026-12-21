@@ -19,6 +19,7 @@ const DEFAULT_PORT = 4739
 const DEFAULT_PATH = '/mcp'
 const PARSE_ERROR = -32700
 const METHOD_NOT_FOUND = -32601
+const INTERNAL_ERROR = -32603
 /** What the server answers when the client names no protocol version. */
 const FALLBACK_PROTOCOL_VERSION = '2025-06-18'
 const DEGRADED_MESSAGE = '运行在降级模式：MCP 由外部入口提供，worker 只做 UI 桥'
@@ -159,11 +160,15 @@ async function handleLine(line) {
       const response = await postJson(targetUrl, JSON.stringify(message), FORWARD_TIMEOUT_MS)
       // Notifications carry no id and receive no reply on stdio.
       if (message.id === undefined) return
+      if (response.statusCode === 204) return
       if (response.statusCode >= 200 && response.statusCode < 300 && response.body.trim()) {
         process.stdout.write(`${response.body.trim()}\n`)
         return
       }
-      if (response.statusCode === 204) return
+      // The worker is up but answered without a message: report that. Answering here would
+      // pretend the worker had answered, and would hide its fault behind an in-process result.
+      fail(message.id, INTERNAL_ERROR, `worker answered HTTP ${response.statusCode}`)
+      return
     } catch {
       // Worker dropped mid-session: degrade to minimal in-process mode (c).
       mode = 'fallback'
