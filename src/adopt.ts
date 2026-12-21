@@ -16,6 +16,11 @@
 // entry, which existing file is the newest script, when an alias has to be migrated first and which
 // backup that leaves, where a Stage Run folder lives, and which existing artifacts a Gate can judge
 // today. A caller gets an answer about one Episode and never learns a rule.
+//
+// One name to keep straight: `claimArtifacts` is 认账 — taking existing artifacts as a Stage's
+// result. It is not GLOSSARY's **Claim**, which is an executor taking a Note on the Review Desk
+// (ADR-0008), and the request name is the one this milestone's ticket fixed.
+import type { JsonValue } from 'orca'
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
@@ -133,7 +138,7 @@ export type AdoptAnswer =
       /** Whether all nine are on disk after this call, which `already-adopted` never changes. */
       stageRunsReady: boolean
       /** The nine Stage names, in flow order: a first adoption leaves every one of them `pending`. */
-      stages: StageName[]
+      stageNames: StageName[]
       /** sha256 of `episode.video.json` as it now reads. */
       sha256: string
       notices: AdoptNotice[]
@@ -229,10 +234,16 @@ function shotTable(files: readonly string[]): string | undefined {
   return files.find((name) => /^shots[_-].*\.(?:js|json)$/.test(name))
 }
 
+/** A file by name, when the folder really holds it: how an unversioned name can be evidence. */
+function existing(dir: string, name: string): string | undefined {
+  return existsSync(join(dir, name)) ? name : undefined
+}
+
 /**
  * One `paths.*` value: what the caller corrected, then what the folder proves, then the
  * conventional name — and in the last two cases a notice, so a guess never reads as a fact
- * (ADR-0011's rule for the index applies to a descriptor for the same reason).
+ * (ADR-0011's rule for the index applies to a descriptor for the same reason). `candidate` is
+ * anything the folder itself showed, the conventional name included when that file is on disk.
  */
 function pathValue(
   key: 'script' | 'shots' | 'timeline',
@@ -246,33 +257,36 @@ function pathValue(
   if (candidate !== undefined) {
     notices.push({
       code: 'inferred-path',
-      message: `paths.${key} is ${candidate}, inferred from this folder (这是猜的). Correct it in the descriptor if that is not the ${key} of this Episode.`
+      message: `paths.${key} is ${candidate}, read from this folder (这是猜的). Correct it in the descriptor if that is not the ${key} of this Episode.`
     })
     return candidate
   }
+  // `paths.timeline` is optional (Spec §4.1.1), so a folder with no render entry gets no value at
+  // all rather than an invented one; the two required paths have to name something.
   const conventional = key === 'timeline' ? undefined : CONVENTIONAL_PATHS[key]
   if (conventional === undefined) return undefined
   notices.push({
     code: 'conventional-path',
-    message: `paths.${key} is ${conventional}, the name an Episode is expected to use, because this folder shows no candidate. That file is not on disk yet.`
+    message: `paths.${key} is ${conventional}, the name an Episode is expected to use, because this folder shows no ${key}. That file is not on disk yet.`
   })
   return conventional
 }
 
 /** The `paths` an adopted descriptor carries, in Spec §4.1.1's required-then-optional order. */
-function inferPaths(
-  dir: string,
-  corrected: AdoptPaths,
-  declared: JsonObject,
-  notices: AdoptNotice[]
-): { paths: JsonObject; missing: string[] } {
+function inferPaths(dir: string, corrected: AdoptPaths, declared: JsonObject, notices: AdoptNotice[]): JsonObject {
   const files = filesIn(dir)
   const declaredString = (key: string): string | undefined => {
     const value = declared[key]
     return typeof value === 'string' && value.trim() !== '' ? value : undefined
   }
 
-  const script = pathValue('script', corrected.script, declaredString('script'), newestScript(files), notices)
+  const script = pathValue(
+    'script',
+    corrected.script,
+    declaredString('script'),
+    newestScript(files) ?? existing(dir, CONVENTIONAL_PATHS.script),
+    notices
+  )
   const shots = pathValue('shots', corrected.shots, declaredString('shots'), shotTable(files), notices)
   const timeline = pathValue(
     'timeline',
@@ -286,18 +300,12 @@ function inferPaths(
   const assets = isFilledString(corrected.assets) ? corrected.assets : declaredString('assets')
 
   const paths: JsonObject = {}
-  const missing: string[] = []
-  for (const [key, value] of [
-    ['script', script],
-    ['shots', shots]
-  ] as const) {
-    if (value === undefined) missing.push(key)
-    else paths[key] = value
-  }
+  if (script !== undefined) paths.script = script
+  if (shots !== undefined) paths.shots = shots
   if (timeline !== undefined) paths.timeline = timeline
   if (assets !== undefined) paths.assets = assets
   paths.deliveries = `${DELIVERIES_DIR}/`
-  return { paths, missing }
+  return paths
 }
 
 /** The nine rows a first adoption writes: a Stage exists whether or not anyone has run one. */
@@ -337,11 +345,17 @@ function stageRunsReady(dir: string): boolean {
 }
 
 /**
- * Adopts one Episode: writes the descriptor a first adoption produces and the nine empty Stage Run
- * folders, or answers `already-adopted` without touching a byte. Everything it needs to know about
- * the folder is read once, before the first write, so a refused request leaves the folder as it was.
+ * One descriptor field, decided in the order the three sources rank: what this adoption was told,
+ * then what the descriptor already said (a migrated one keeps its identity, §4.1.1), then the folder.
  */
-export function adoptEpisode(input: AdoptInput): AdoptAnswer {
+function chosen(corrected: string | undefined, declared: JsonValue | undefined, fromFolder: string): string {
+  if (isFilledString(corrected)) return corrected
+  if (isFilledString(declared)) return String(declared)
+  return fromFolder
+}
+
+/** The Episode folder to adopt, or the refusal that says why not (Spec §4.8.1's three kinds). */
+function folderToAdopt(input: AdoptInput): { ok: true; dir: string } | { ok: false; error: AdoptRefusal } {
   const requested = typeof input.dir === 'string' ? input.dir.trim() : ''
   if (requested === '') {
     return refusal('adopt-directory-missing', 'Adoption names one Episode folder, and none was given.')
@@ -357,26 +371,72 @@ export function adoptEpisode(input: AdoptInput): AdoptAnswer {
   if (kind !== 'episode') {
     return refusal(
       'adopt-not-adoptable',
-      `${basename(dir)} is a ${kind}, not an Episode: it cannot be adopted. Only the folders that hold one Episode of your own can.`
+      `${basename(dir)} is a ${kind}, not an Episode: it cannot be adopted. Only a folder holding one Episode of your own can.`
     )
   }
+  return { ok: true, dir }
+}
 
-  const requestedPreset: JsonObject = isObject(input.preset) ? input.preset : {}
-  const presetId = requestedPreset.id
-  const presetVersion = requestedPreset.version
-  if (!isFilledString(presetId) || !isFilledString(presetVersion)) {
+/**
+ * The Preset this Episode binds, named by the caller. Spec §4.4.5 keeps thresholds and defaults in
+ * Preset data, and this build ships no `presets/` registry, so a kernel default would write a
+ * binding to a Preset that may not exist — a lie in the descriptor instead of a convenience.
+ */
+function presetToBind(
+  input: AdoptInput
+): { ok: true; preset: { id: string; version: string } } | { ok: false; error: AdoptRefusal } {
+  const requested: JsonObject = isObject(input.preset) ? input.preset : {}
+  const id = requested.id
+  const version = requested.version
+  if (!isFilledString(id) || !isFilledString(version)) {
     return refusal(
       'adopt-request-invalid',
       'preset must name the Preset this Episode binds, as { id, version }: this build ships no default to guess one.'
     )
   }
-  if (input.title !== undefined && !isFilledString(input.title)) {
-    return refusal('adopt-request-invalid', 'title must be a non-empty string when it is given.')
-  }
-  if (input.paths !== undefined && !isObject(input.paths)) {
-    return refusal('adopt-request-invalid', 'paths must be an object of relative paths when it is given.')
-  }
+  return { ok: true, preset: { id, version } }
+}
 
+/** What a first adoption builds on: the migrated descriptor, if there was one, and its copies. */
+type FirstAdoption = { declared: JsonObject; backedUp: string[]; notices: AdoptNotice[] }
+
+type AdoptionState =
+  | { ok: true; state: 'already-adopted'; answer: AdoptAnswer }
+  | { ok: true; state: 'first-adoption'; first: FirstAdoption }
+  | { ok: false; error: AdoptRefusal }
+
+/** The one answer both `already-adopted` paths give: what answered, and what was written for it. */
+function alreadyAdopted(found: {
+  directory: string
+  slug: string
+  file: string
+  created: boolean
+  backedUp: string[]
+  sha256: string
+  notices: AdoptNotice[]
+}): AdoptAnswer {
+  return {
+    ok: true,
+    outcome: 'already-adopted',
+    directory: found.directory,
+    slug: found.slug,
+    file: found.file,
+    created: found.created,
+    backedUp: found.backedUp,
+    stageRuns: join(found.directory, STAGE_RUNS_DIR),
+    stageRunsReady: stageRunsReady(found.directory),
+    stageNames: [...STAGE_ORDER],
+    sha256: found.sha256,
+    notices: found.notices
+  }
+}
+
+/**
+ * Whether this Episode is already in the plugin's layout, still has to be adopted, or cannot be
+ * reached at all. Read once, before the first write, so a refused request leaves the folder exactly
+ * as it was.
+ */
+function adoptionState(dir: string): AdoptionState {
   const notices: AdoptNotice[] = []
   const read = readEpisode(dir)
   // Only a canonical descriptor means the Episode is already in this plugin's layout: an answer
@@ -389,17 +449,16 @@ export function adoptEpisode(input: AdoptInput): AdoptAnswer {
     })
     return {
       ok: true,
-      outcome: 'already-adopted',
-      directory: dir,
-      slug: String(read.descriptor.slug),
-      file: read.file,
-      created: false,
-      backedUp: [],
-      stageRuns: join(dir, STAGE_RUNS_DIR),
-      stageRunsReady: stageRunsReady(dir),
-      stages: [...STAGE_ORDER],
-      sha256: read.sha256,
-      notices
+      state: 'already-adopted',
+      answer: alreadyAdopted({
+        directory: dir,
+        slug: String(read.descriptor.slug),
+        file: read.file,
+        created: false,
+        backedUp: [],
+        sha256: read.sha256,
+        notices
+      })
     }
   }
   if (!read.ok && read.error.code !== 'descriptor-missing') {
@@ -408,79 +467,100 @@ export function adoptEpisode(input: AdoptInput): AdoptAnswer {
 
   // A retired `.chaoai.json` is migrated first, by the one module that owns that move, so the copy
   // it leaves behind is the backup this adoption reports (ADR-0003, Spec §4.1.2).
-  let declared: JsonObject = {}
-  const backedUp: string[] = []
-  if (aliasIn(dir) !== undefined) {
-    const migrated = migrateEpisode(dir)
-    if (!migrated.ok) return refusal('adopt-descriptor-refused', migrated.error.message)
-    if (migrated.backup !== null) backedUp.push(migrated.backup)
-    notices.push({
-      code: 'adopted-from-alias',
-      message: `${ALIAS_SUFFIX} was migrated before this adoption: the original file is kept, and ${migrated.backup ?? 'no copy'} records what it held.`
-    })
+  const alias = aliasIn(dir)
+  if (alias === undefined) {
+    return { ok: true, state: 'first-adoption', first: { declared: {}, backedUp: [], notices } }
+  }
 
-    const migratedRead = readEpisode(dir)
-    if (!migratedRead.ok) return refusal('adopt-descriptor-refused', migratedRead.error.message)
-    if (alreadyInLayout(migratedRead.descriptor)) {
-      // The migrated descriptor already records Stage Runs or an adoption, so it is not a first
-      // one: writing nine `pending` rows over it would demote work nobody asked to demote.
-      notices.push({
-        code: 'descriptor-present',
-        message: `${basename(dir)} already carried Stage Runs or an earlier adoption, so only the migration ran and no Stage row was rewritten.`
-      })
-      return {
-        ok: true,
-        outcome: 'already-adopted',
+  const migrated = migrateEpisode(dir)
+  if (!migrated.ok) return refusal('adopt-descriptor-refused', migrated.error.message)
+  const backedUp = migrated.backup === null ? [] : [migrated.backup]
+  notices.push({
+    code: 'adopted-from-alias',
+    message: `${alias} was migrated before this adoption: the original file is kept, and ${migrated.backup ?? 'no copy'} records what it held.`
+  })
+
+  const migratedRead = readEpisode(dir)
+  if (!migratedRead.ok) return refusal('adopt-descriptor-refused', migratedRead.error.message)
+  if (alreadyInLayout(migratedRead.descriptor)) {
+    // The migrated descriptor already records Stage Runs or an adoption, so it is not a first one:
+    // writing nine `pending` rows over it would demote work nobody asked to demote.
+    notices.push({
+      code: 'descriptor-present',
+      message: `${basename(dir)} already carried Stage Runs or an earlier adoption, so only the migration ran and no Stage row was rewritten.`
+    })
+    return {
+      ok: true,
+      state: 'already-adopted',
+      answer: alreadyAdopted({
         directory: dir,
         slug: String(migratedRead.descriptor.slug),
         file: migratedRead.file,
-        created: true,
+        created: migrated.migrated,
         backedUp,
-        stageRuns: join(dir, STAGE_RUNS_DIR),
-        stageRunsReady: stageRunsReady(dir),
-        stages: [...STAGE_ORDER],
         sha256: migratedRead.sha256,
         notices
-      }
+      })
     }
-    declared = migratedRead.descriptor
+  }
+  return {
+    ok: true,
+    state: 'first-adoption',
+    first: { declared: migratedRead.descriptor, backedUp, notices }
+  }
+}
+
+/**
+ * Adopts one Episode: writes the descriptor a first adoption produces and the nine empty Stage Run
+ * folders, or answers `already-adopted` without touching a byte. Nothing is moved and no layout is
+ * rewritten, so a folder that is mid-production is left exactly where its owner put it.
+ */
+export function adoptEpisode(input: AdoptInput): AdoptAnswer {
+  const folder = folderToAdopt(input)
+  if (!folder.ok) return folder
+  const preset = presetToBind(input)
+  if (!preset.ok) return preset
+  if (input.title !== undefined && !isFilledString(input.title)) {
+    return refusal('adopt-request-invalid', 'title must be a non-empty string when it is given.')
+  }
+  if (input.paths !== undefined && !isObject(input.paths)) {
+    return refusal('adopt-request-invalid', 'paths must be an object of relative paths when it is given.')
   }
 
-  const fallbackSlug = basename(dir)
-  const slug = isFilledString(input.slug) ? input.slug : isFilledString(declared.slug) ? String(declared.slug) : fallbackSlug
+  const state = adoptionState(folder.dir)
+  if (!state.ok) return state
+  if (state.state === 'already-adopted') return state.answer
+
+  const { declared, backedUp, notices } = state.first
+  const dir = folder.dir
+  const fromFolder = basename(dir)
+  const slug = chosen(input.slug, declared.slug, fromFolder)
   if (!KEBAB_CASE.test(slug)) {
     return refusal(
       'adopt-request-invalid',
       `${slug} is not a kebab-case slug (lower-case letters, digits and single hyphens). Pass slug to adopt ${dir} under the name this Episode should have.`
     )
   }
-  const title = isFilledString(input.title)
-    ? input.title
-    : isFilledString(declared.title)
-      ? String(declared.title)
-      : fallbackSlug
+  const title = chosen(input.title, declared.title, fromFolder)
 
   const declaredPaths = isObject(declared.paths) ? declared.paths : {}
-  const { paths, missing } = inferPaths(dir, input.paths ?? {}, declaredPaths, notices)
-  if (missing.length > 0) {
-    return refusal('adopt-request-invalid', `paths.${missing.join(' and paths.')} must name a file to adopt.`)
-  }
-
-  const adoptedFrom: JsonObject = { path: dir, at: new Date().toISOString() }
+  const paths = inferPaths(dir, input.paths ?? {}, declaredPaths, notices)
   const next: JsonObject = {
     ...declared,
     schemaVersion: 1,
     slug,
     title,
-    preset: { id: presetId, version: presetVersion },
+    preset: { id: preset.preset.id, version: preset.preset.version },
     paths,
     stages: pendingStages(),
-    adoptedFrom
+    adoptedFrom: { path: dir, at: new Date().toISOString() }
   }
 
   const written = writeEpisode(dir, next)
   if (!written.ok) return refusal('adopt-descriptor-refused', written.error.message)
 
+  // The run folders come after the descriptor: a folder created here holds nothing yet, so a retry
+  // after a failure finds them in place and writes only what is missing.
   try {
     for (const name of STAGE_ORDER) mkdirSync(join(dir, STAGE_RUNS_DIR, name), { recursive: true })
   } catch {
@@ -500,7 +580,7 @@ export function adoptEpisode(input: AdoptInput): AdoptAnswer {
     backedUp,
     stageRuns: join(dir, STAGE_RUNS_DIR),
     stageRunsReady: true,
-    stages: [...STAGE_ORDER],
+    stageNames: [...STAGE_ORDER],
     sha256: written.sha256,
     notices
   }
@@ -625,6 +705,49 @@ function candidateFor(stage: StageName, dir: string, paths: JsonObject): Candida
 }
 
 /**
+ * One pass over the nine rows: a claim wherever a Gate this build can judge is satisfied, and the
+ * reason wherever it is not. Nothing is written here, so both the Dry Run and the write start from
+ * exactly the same answer.
+ */
+function analyzeClaims(
+  dir: string,
+  paths: JsonObject,
+  rows: readonly StageRow[]
+): { claims: ClaimedArtifact[]; leftPending: ClaimPendingRow[] } {
+  const states = {} as Record<StageName, StageState>
+  for (const row of rows) states[row.name] = row.state
+
+  const claims: ClaimedArtifact[] = []
+  const leftPending: ClaimPendingRow[] = []
+  for (const stage of STAGE_ORDER) {
+    if (states[stage].state !== 'pending') {
+      leftPending.push({ stage, reason: 'not-pending' })
+      continue
+    }
+    const candidate = candidateFor(stage, dir, paths)
+    if (!candidate.ok) {
+      leftPending.push({ stage, reason: candidate.reason })
+      continue
+    }
+    // The fingerprint comes from the Stage machine itself, so the row a claim writes is the row the
+    // machine would have written, and the next read does not demote it to `stale` on the way in.
+    const plan = stagePlan(dir, { stage })
+    if (!plan.ok) {
+      leftPending.push({ stage, reason: 'fingerprint-unavailable', detail: plan.error.message })
+      continue
+    }
+    claims.push({
+      stage,
+      gate: candidate.gate,
+      evidence: candidate.evidence,
+      fingerprint: plan.fingerprint,
+      outputs: candidate.outputs.map((path) => outputRef(dir, path))
+    })
+  }
+  return { claims, leftPending }
+}
+
+/**
  * 认账 (Spec §4.8.2's 「按既有产物认账」): reads the Episode, asks each of the nine Stages whether a
  * Gate this build can actually judge is satisfied by something already on disk, and answers with
  * the claims and the reasons the rest stay `pending`.
@@ -659,37 +782,9 @@ export function claimArtifacts(input: ClaimArtifactsInput): ClaimArtifactsAnswer
 
   const status = stageStatus(dir)
   if (!status.ok) return claimRefusal('claim-unreadable', status.error.message)
-  const rows: Record<string, StageState> = {}
-  for (const row of status.stages) rows[row.name] = row.state
 
   const paths = isObject(read.descriptor.paths) ? read.descriptor.paths : {}
-  const claims: ClaimedArtifact[] = []
-  const leftPending: ClaimPendingRow[] = []
-  for (const stage of STAGE_ORDER) {
-    if (rows[stage].state !== 'pending') {
-      leftPending.push({ stage, reason: 'not-pending' })
-      continue
-    }
-    const candidate = candidateFor(stage, dir, paths)
-    if (!candidate.ok) {
-      leftPending.push({ stage, reason: candidate.reason })
-      continue
-    }
-    // The fingerprint comes from the Stage machine itself, so the row a claim writes is the row the
-    // machine would have written, and the next read does not demote it to `stale` on the way in.
-    const plan = stagePlan(dir, { stage })
-    if (!plan.ok) {
-      leftPending.push({ stage, reason: 'fingerprint-unavailable', detail: plan.error.message })
-      continue
-    }
-    claims.push({
-      stage,
-      gate: candidate.gate,
-      evidence: candidate.evidence,
-      fingerprint: plan.fingerprint,
-      outputs: candidate.outputs.map((path) => outputRef(dir, path))
-    })
-  }
+  const { claims, leftPending } = analyzeClaims(dir, paths, status.stages)
 
   if (dryRun || claims.length === 0) {
     return {

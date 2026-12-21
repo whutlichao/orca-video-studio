@@ -121,7 +121,8 @@ test('a first adoption writes a descriptor with all nine Stages pending and the 
     assert.equal(answer.slug, 'ep-launch')
     // Nothing was there to touch, so nothing was copied.
     assert.deepEqual(answer.backedUp, [])
-    assert.deepEqual(answer.stages, [...STAGE_ORDER])
+    assert.deepEqual(answer.stageNames, [...STAGE_ORDER])
+    assert.equal(answer.stageRunsReady, true)
 
     const descriptor = descriptorOnDisk(dir)
     assert.equal(descriptor.schemaVersion, 1)
@@ -507,6 +508,9 @@ test('a descriptor this plugin did not adopt still answers already-adopted, and 
     assert.equal(answer.outcome, 'already-adopted')
     assert.equal(answer.created, false)
     assert.deepEqual(answer.backedUp, [])
+    // A descriptor that answers is left as its owner wrote it, run folders included: adoption does
+    // not quietly add the nine Stage Run folders to an Episode that never got them.
+    assert.equal(answer.stageRunsReady, false)
     // Spec §4.8.2's idempotence row: a second adoption touches nothing, and the Stage a person had
     // already skipped is still skipped.
     assert.equal(readFileSync(join(dir, 'episode.video.json'), 'utf8'), before)
@@ -571,5 +575,26 @@ test('an alias that already carries Stage Runs is migrated, and no Stage row is 
     // A row nobody asked to change is not demoted to `pending` on the way through adoption.
     assert.equal(stages.render.state, 'succeeded')
     assert.equal(stages.render.runId, 'run-7f3a')
+  })
+})
+
+test('a plain-name script the folder really holds is read as evidence, not called a placeholder', async () => {
+  await withRoot(async (worker, root) => {
+    // `script.md` carries no revision number, so the versioned-script rule does not see it — but the
+    // file is right there, and a notice claiming it "is not on disk yet" would be false.
+    const dir = folder(root, 'ep-plain', { 'script.md': '# my script\n', 'shots.json': '[]\n' })
+    const answer = await worker.request('episode.adopt', { dir, preset: PRESET })
+    if (!answer.ok) assert.fail(answer.error.message)
+
+    assert.deepEqual(descriptorOnDisk(dir).paths, {
+      script: 'script.md',
+      shots: 'shots.json',
+      deliveries: 'deliveries/'
+    })
+    assert.deepEqual(answer.notices.map((notice) => notice.code), ['inferred-path', 'inferred-path'])
+    for (const notice of answer.notices) {
+      assert.match(notice.message, /read from this folder/)
+      assert.ok(!/not on disk/.test(notice.message), notice.message)
+    }
   })
 })
