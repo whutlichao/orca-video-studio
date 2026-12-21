@@ -2,6 +2,15 @@
 // asks for it. Names not declared here carry JSON instead of a typed shape.
 import type { DescriptorMigrateAnswer, DescriptorReadAnswer, DescriptorWriteAnswer } from './descriptor.ts'
 import type { IndexCorrectAnswer, IndexKind, IndexListAnswer, IndexScanAnswer } from './index.ts'
+import type {
+  StageFinishAnswer,
+  StageName,
+  StageOutcome,
+  StagePlanAnswer,
+  StageRecoverAnswer,
+  StageRunAnswer,
+  StageStatusAnswer
+} from './stages.ts'
 
 /**
  * The five places the console shows, in the order it draws them (Spec §4.10). M0 answers every one
@@ -71,6 +80,52 @@ declare module 'orca' {
      * answer the index cannot check for itself is at least one of the three.
      */
     'index.correct': { input: { slug: string; kind: IndexKind }; output: IndexCorrectAnswer }
+
+    /**
+     * The nine rows of one Episode's Stage table, in flow order (Spec §4.2, §4.10's Pipeline Tab).
+     * A Stage the descriptor does not mention is `pending`: nine Stages exist whether or not
+     * anyone has run one. Reading costs no write, so the Tab may ask on every open.
+     */
+    'stage.status': { input: { dir: string }; output: StageStatusAnswer }
+
+    /**
+     * What running one Stage would need, as a pure calculation (Spec §4.6.1, §4.2.3 rule 4): a
+     * Stage that already holds the run its current fingerprint would produce needs no Job, so a
+     * plan is empty and `noop` until its inputs, the Preset or a forced rerun say otherwise.
+     */
+    'stage.plan': { input: { dir: string; stage: StageName; force?: boolean }; output: StagePlanAnswer }
+
+    /**
+     * Starts one Stage: records the Stage Run, and demotes the downstream rows that run made
+     * untrustworthy (Spec §4.2.3 rule 1). `force` is the only way past a `noop`, and a Stage that
+     * is already `running` is refused rather than started a second time.
+     */
+    'stage.run': {
+      input: { dir: string; stage: StageName; force?: boolean; runnerId?: string }
+      output: StageRunAnswer
+    }
+
+    /**
+     * What a Stage Run came to — the Runner callback (Spec §4.2.1: 谁写) and the one door out of
+     * `running`. A `blocked` answer must carry a closed `reason` and a machine-readable
+     * `unblockedBy`, a `failed` one an error, and a `skipped` one its reason; the machine stamps
+     * the times itself, so a caller cannot backdate a failure or a block.
+     */
+    'stage.finish': {
+      input: { dir: string; stage: StageName; stageRunId?: string; result: StageOutcome }
+      output: StageFinishAnswer
+    }
+
+    /**
+     * What a restart leaves behind (Spec §4.2.3 rule 3, §4.10 guard 2). A worker's memory is gone
+     * but the `running` row is on disk, so the Runner is asked whether it can claim the run again:
+     * yes keeps observing, no marks `failed{interrupted:true}` and refuses to start it again until
+     * a person has checked it — a second attempt could pay twice for work still going on outside.
+     */
+    'stage.recover': {
+      input: { dir: string; stage: StageName; runnerRecovers: boolean }
+      output: StageRecoverAnswer
+    }
   }
 
   /** What the worker pushes to open consoles; the status bar item's command is the only sender. */
