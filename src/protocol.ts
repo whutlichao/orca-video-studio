@@ -4,6 +4,17 @@ import type { AdoptAnswer, AdoptInput, ClaimArtifactsAnswer, ClaimArtifactsInput
 import type { DescriptorMigrateAnswer, DescriptorReadAnswer, DescriptorWriteAnswer } from './descriptor.ts'
 import type { IndexCorrectAnswer, IndexKind, IndexListAnswer, IndexScanAnswer } from './index.ts'
 import type {
+  PlanAnswer,
+  PlanInput,
+  ProbeAnswer,
+  ProbeInput,
+  RunAnswer,
+  RunInput,
+  StartAnswer,
+  StartInput
+} from './ports.ts'
+import type { RunnerHandle, RunnerSnapshot } from './runner.ts'
+import type {
   StageFinishAnswer,
   StageName,
   StageOutcome,
@@ -150,6 +161,63 @@ declare module 'orca' {
      * read. `deliveries/vN/` is read for hashes and never rewritten.
      */
     'episode.claimArtifacts': { input: ClaimArtifactsInput; output: ClaimArtifactsAnswer }
+
+    /**
+     * Whether one capability can run here (Spec §4.3.2's `probe()`): the Program its Provider is
+     * bound to, plus whatever else that Port needs — a template, a Shot table, a mix to read. A
+     * Port that cannot run says why and gives a readable `remedy`, because "unavailable" without a
+     * next step is not an answer a person can act on.
+     *
+     * `providers` binds a Provider for this call: that is how a Preset swaps one in, and how a test
+     * stands a stub executable in for the engine. Left out, the built-in bindings apply and the
+     * Episode's own `settings` decide which Program each one names.
+     */
+    'port.probe': { input: ProbeInput; output: ProbeAnswer }
+
+    /**
+     * What running one Port would need (Spec §4.3.2's `plan()`): its Jobs, one command line each,
+     * and the Gates the run will collect. A pure calculation — it reads the Episode, writes nothing
+     * and starts nothing — so the Pipeline Tab and a Dry Run may ask it freely.
+     *
+     * A Delivery's `version` is required and never incremented here (Spec §4.6.1): a plan that
+     * invented `vN+1` would publish one on a retry.
+     */
+    'port.plan': { input: PlanInput; output: PlanAnswer }
+
+    /**
+     * Runs one Job and answers with the Stage Run result (Spec §4.3.1's `run()`), plus the handle a
+     * Stage Run records, the command line as a person would type it, and where the artifacts belong.
+     *
+     * The tier defaults to the Port's own (§4.3.2's 默认 Runner 档) and may be overridden: `inline`
+     * waits at most 30 s before answering `failed{kind:"needs-long-runner"}`, `manual` starts
+     * nothing and answers `blocked{reason:"human-review"}` with the command to paste.
+     */
+    'port.run': { input: RunInput; output: RunAnswer }
+
+    /**
+     * Starts one Job and hands back its handle without waiting (Spec §4.3.3's `start`). The queue's
+     * order is this, then `stage.run` with the handle's `runnerId`, then `runner.poll` — so a
+     * restart has a `runnerId` on disk to ask `runner.recover` about (Spec §4.2.3 rule 3).
+     */
+    'runner.start': { input: StartInput; output: StartAnswer }
+
+    /**
+     * Where a run stands, having waited at most `waitCapMs` — never more than the inline cap of 30 s
+     * (Spec §4.3.4). `gone` is not `failed`: the process vanished without an exit status, which is
+     * what a killed run and a restarted worker both look like.
+     */
+    'runner.poll': { input: { handle: RunnerHandle; waitCapMs?: number }; output: RunnerSnapshot }
+
+    /** Stops a run this tier owns. A manual handle owns no process, so there is nothing to stop. */
+    'runner.cancel': { input: { handle: RunnerHandle }; output: { ok: true } }
+
+    /**
+     * Claims a run again after a restart, or answers `null` when this tier cannot (Spec §4.2.3 rule
+     * 3). The inline tier holds a child's pipe in memory, so a restarted worker answers `null`; the
+     * machine then marks the Stage `failed{interrupted:true}` through `stage.recover` and refuses to
+     * queue it again until a person has checked.
+     */
+    'runner.recover': { input: { handle: RunnerHandle }; output: { handle: RunnerHandle | null } }
   }
 
   /** What the worker pushes to open consoles; the status bar item's command is the only sender. */
