@@ -105,8 +105,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('index.scan', async ({ root }) => scanIndex(orca.storage, root))
   orca.panels.handle('index.list', async () => listIndex(orca.storage))
   orca.panels.handle('index.correct', async ({ slug, kind }) => correctIndex(orca.storage, slug, kind))
-  // The Stage table (Spec §4.2). Reading it and planning cost no write; the two that write are the
-  // run and its answer, so the Pipeline Tab can ask for status on every open without side effects.
+  // The Stage table (Spec §4.2). Reading it and planning cost no write, so the Pipeline Tab can ask
+  // for status on every open; a run, its answer and a restart's recovery are where it writes.
   orca.panels.handle('stage.status', async ({ dir }) => stageStatus(dir))
   orca.panels.handle('stage.plan', async ({ dir, stage, force }) => stagePlan(dir, { stage, force }))
   orca.panels.handle('stage.run', async ({ dir, stage, force, runnerId }) =>

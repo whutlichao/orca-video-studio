@@ -5,6 +5,10 @@
 // `stale` keeps the last good run instead of clearing the row, how a Stage's input fingerprint is
 // assembled from four parts, and where the nine-row table is kept so a worker restart resumes it.
 //
+// Where a resumed Episode picks up is not decided here: Spec §4.2.3 rule 2's "earliest pending,
+// failed or stale Stage" is a queue decision (M1-4/#9), and it is safe because planning a Stage
+// that already holds its fingerprint's run answers `noop` instead of starting a second one.
+//
 // Read discipline (Spec §4.6.1: `stage.status` has no side effect, `stage.plan` is a pure
 // calculation): `stage.status` and `stage.plan` answer what is true now without writing. Only the
 // three requests that record an event write: a run starting, a run answering, and a restart asking
@@ -115,6 +119,10 @@ const NEXT_STATES: Record<StageState['state'], readonly StageState['state'][]> =
  * Whether a Stage in this state may start. `running` is the one state that cannot: a second Job
  * for the same Stage would pay for the same work twice. `skipped` starts through `pending`, both
  * of which the table above allows, so a person who changes their mind is not locked out.
+ *
+ * A `blocked` Stage is startable because the table allows it, and whether its `unblockedBy`
+ * actually holds is the caller's to judge: the Gate engine that could evaluate one lands with
+ * M1-6, and this module will not pretend to judge a predicate it cannot read.
  */
 function canStart(state: StageState['state']): boolean {
   if (NEXT_STATES[state].includes('running')) return true
@@ -212,6 +220,8 @@ type Opened =
       ok: true
       directory: string
       file: string
+      /** True when the descriptor answered from a `.chaoai.json` alias: readable, never writable. */
+      deprecated: boolean
       slug: string
       preset: { id: string; version: string }
       descriptor: JsonObject
@@ -526,6 +536,7 @@ function open(dir: string): Opened {
     ok: true as const,
     directory: resolve(dir),
     file: read.file,
+    deprecated: read.deprecated,
     slug: String(descriptor.slug),
     preset: { id: String(preset.id), version: String(preset.version) },
     descriptor,
@@ -593,8 +604,19 @@ function deriveRows(opened: Extract<Opened, { ok: true }>): RowTable {
   return rows
 }
 
-/** Writes the nine rows back through the descriptor, which is the only seam out (ADR-0003). */
+/**
+ * Writes the nine rows back through the descriptor, which is the only seam out (ADR-0003). An
+ * Episode whose descriptor answered from a `.chaoai.json` alias is refused instead: Spec §4.1.2
+ * keeps an alias read-only and makes its migration an explicit, backed-up act, so a Stage request
+ * must not quietly leave a canonical descriptor behind on its way out.
+ */
 function commit(opened: Extract<Opened, { ok: true }>): { ok: true } | { ok: false; error: StageRefusal } {
+  if (opened.deprecated) {
+    return refusal(
+      'stage-unwritable',
+      `${opened.file} is a deprecated alias, so this Episode cannot record Stage Runs yet: migrate it first (descriptor.migrate).`
+    )
+  }
   const written = writeEpisode(opened.directory, { ...opened.descriptor, stages: encodeRows(opened.rows) })
   if (!written.ok) return refusal('stage-unwritable', written.error.message)
   return { ok: true }
@@ -622,7 +644,7 @@ function decide(opened: Extract<Opened, { ok: true }>, stage: StageName, force: 
     // may still be paying for a GPU outside this plugin. A person clears this, not a retry.
     return refusal(
       'unrecovered-run',
-      `${stage} was interrupted: check it with the manual tier before running it again.`
+      `${stage} was interrupted: confirm it by hand with the manual tier before running it again.`
     )
   }
 
@@ -818,7 +840,7 @@ export function stageFinish(
  * again rather than pay twice for work that may still be going on outside the plugin.
  *
  * The Runner's own answer arrives as `runnerRecovers`; the machine decides what an unclaimable run
- * becomes, so that decision does not move into whichever adapter happens to ask.
+ * becomes, so that decision does not move into whichever Runner implementation happens to ask.
  */
 export function stageRecover(
   dir: string,
@@ -841,7 +863,7 @@ export function stageRecover(
     state: 'failed',
     error: {
       kind: 'interrupted',
-      message: `${input.stage} was still running when the worker restarted, and its Runner could not claim it again. It may still be running outside: check it with the manual tier before running it again.`,
+      message: `${input.stage} was still running when the worker restarted, and its Runner could not claim it again. It may still be running outside: confirm it by hand with the manual tier before running it again.`,
       at: new Date().toISOString()
     },
     interrupted: true

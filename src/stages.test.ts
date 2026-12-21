@@ -6,7 +6,7 @@
 // module are types only, and only the contract's vocabulary: the nine Stage names, the seven Stage
 // States, and an OutputRef — never a function, and never a seam of its own.
 import { assert, mountWorker, test, type TestWorker } from 'orca/testing'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type {
@@ -335,6 +335,10 @@ test('a failure must carry an error a person can act on, and a skip must say why
     })
     if (!skipped.ok) assert.fail(skipped.error.message)
     assert.deepEqual(skipped.state, { state: 'skipped', skipReason: '本期没有可回收的缓存' })
+    // Changing your mind is not locked out: Spec §4.2.1's table lets `skipped` reach `running`
+    // through `pending`, and both steps are legal.
+    const unskipped = await worker.request('stage.run', { dir, stage: 'hygiene' })
+    if (!unskipped.ok || unskipped.state !== 'running') assert.fail('a skipped Stage must be runnable')
 
     const run = await worker.request('stage.run', { dir, stage: 'script' })
     if (!run.ok || run.state !== 'running') assert.fail('script must be running')
@@ -505,4 +509,31 @@ test('a Stage name outside the nine is refused, so a typo cannot invent a Stage'
       STAGE_ORDER
     )
   })
+})
+
+test('an Episode read from a deprecated alias stays read-only: a read answers, a write is refused', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'video-studio-stage-'))
+  const alias = 'ep-2026-03-launch.chaoai.json'
+  try {
+    writeFileSync(join(dir, alias), JSON.stringify(EPISODE, null, 2))
+    const worker = await mountWorker(main)
+    try {
+      // Reading is where the alias's seven states come from, and it writes nothing (Spec §4.6.1).
+      const status = await worker.request('stage.status', { dir })
+      if (!status.ok) assert.fail(status.error.message)
+      assert.equal(status.stages.length, 9)
+
+      // Writing is not on offer: Spec §4.1.2 keeps an alias read-only and makes migration an
+      // explicit act, so a Stage request must not leave a canonical file behind by itself.
+      const run = await worker.request('stage.run', { dir, stage: 'script' })
+      if (run.ok) assert.fail('a read-only descriptor must not be written by a Stage request')
+      assert.equal(run.error.code, 'stage-unwritable')
+      assert.match(run.error.message, /migrate/)
+      assert.deepEqual(readdirSync(dir), [alias])
+    } finally {
+      await worker.deactivate()
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
