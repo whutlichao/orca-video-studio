@@ -1,12 +1,25 @@
 // The worker's MCP HTTP server (Spec §4.6.3, D1 conclusion (a)). It listens on 127.0.0.1:4739
-// (or an injected host/port in tests) for POST /mcp JSON-RPC 2.0 requests and answers the
-// minimal handshake: initialize, ping, and tools/list (empty until M3-2).
+// (or an injected host/port in tests) for POST /mcp JSON-RPC 2.0 requests and serves the shared
+// tool table and resources from `src/mcp-tools.ts`.
 //
 // On EADDRINUSE it never switches ports and never terminates the owning process: it probes the
 // occupant with platform commands (lsof on macOS/Linux, netstat + tasklist on Windows) and reports
 // a structured `port_conflict` error carrying { port, pid, command, hint }.
 import { spawnSync } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { fileURLToPath } from 'node:url'
+import {
+  callTool,
+  listResources,
+  listTools,
+  MCP_RESOURCE_TEMPLATES,
+  mcpResourceContents,
+  mcpToolCallResult,
+  memoryToolStorage,
+  readResource,
+  TOOL_NAMES,
+  type ToolContext
+} from './mcp-tools.ts'
 
 export const DEFAULT_MCP_HOST = '127.0.0.1'
 export const DEFAULT_MCP_PORT = 4739
@@ -15,6 +28,7 @@ export const FALLBACK_PROTOCOL_VERSION = '2025-06-18'
 
 const PARSE_ERROR = -32700
 const METHOD_NOT_FOUND = -32601
+const INVALID_PARAMS = -32602
 
 export type PortOccupant = {
   pid: number | null
@@ -45,6 +59,8 @@ export type McpServerOptions = {
   version?: string
   platform?: string
   probeOccupant?: OccupantProbe
+  /** The tool surface's context: the worker's storage, the projects root, and the tool table. */
+  context?: ToolContext
 }
 
 export type McpServer = {
@@ -143,11 +159,23 @@ export function createPortConflictError(port: number, occupant: PortOccupant): P
   }
 }
 
+type RpcParams = {
+  protocolVersion?: unknown
+  name?: unknown
+  arguments?: unknown
+  uri?: unknown
+}
+
 type JsonRpcMessage = {
   jsonrpc?: unknown
   id?: unknown
   method?: unknown
-  params?: { protocolVersion?: unknown } | unknown
+  params?: RpcParams | unknown
+}
+
+function asObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  return value as Record<string, unknown>
 }
 
 function writeJson(res: ServerResponse, statusCode: number, payload: unknown): void {
@@ -167,22 +195,27 @@ function readBody(req: IncomingMessage): Promise<string> {
   })
 }
 
-function handleRpcMessage(message: JsonRpcMessage, name: string, version: string): unknown | null {
+async function handleRpcMessage(
+  message: JsonRpcMessage,
+  name: string,
+  version: string,
+  context: ToolContext
+): Promise<unknown | null> {
   // Notifications carry no id and receive no reply.
   if (message.id === undefined) return null
   const id = message.id
   const method = typeof message.method === 'string' ? message.method : ''
+  const params = asObject(message.params) as RpcParams
 
   switch (method) {
     case 'initialize': {
-      const params = message.params as { protocolVersion?: unknown } | undefined
-      const requested = params?.protocolVersion
+      const requested = params.protocolVersion
       return {
         jsonrpc: '2.0',
         id,
         result: {
           protocolVersion: typeof requested === 'string' ? requested : FALLBACK_PROTOCOL_VERSION,
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: { name, version }
         }
       }
@@ -190,7 +223,50 @@ function handleRpcMessage(message: JsonRpcMessage, name: string, version: string
     case 'ping':
       return { jsonrpc: '2.0', id, result: {} }
     case 'tools/list':
-      return { jsonrpc: '2.0', id, result: { tools: [] } }
+      return { jsonrpc: '2.0', id, result: { tools: listTools() } }
+    case 'tools/call': {
+      if (typeof params.name !== 'string') {
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: {
+            code: INVALID_PARAMS,
+            message: `tools/call needs a tool name: the ${TOOL_NAMES.length} names are ${TOOL_NAMES.join(', ')}`
+          }
+        }
+      }
+      const answer = await callTool(params.name, asObject(params.arguments), context)
+      if (answer.ok === false && answer.error.code === 'tool-unknown') {
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: INVALID_PARAMS, message: answer.error.message }
+        }
+      }
+      return { jsonrpc: '2.0', id, result: mcpToolCallResult(answer) }
+    }
+    case 'resources/list':
+      return { jsonrpc: '2.0', id, result: { resources: listResources() } }
+    case 'resources/templates/list':
+      return { jsonrpc: '2.0', id, result: { resourceTemplates: MCP_RESOURCE_TEMPLATES } }
+    case 'resources/read': {
+      if (typeof params.uri !== 'string') {
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: INVALID_PARAMS, message: 'resources/read needs a resource uri.' }
+        }
+      }
+      const answer = await readResource(params.uri, context)
+      if (answer.ok === false) {
+        return {
+          jsonrpc: '2.0',
+          id,
+          error: { code: INVALID_PARAMS, message: answer.error.message, data: { code: answer.error.code } }
+        }
+      }
+      return { jsonrpc: '2.0', id, result: mcpResourceContents(answer) }
+    }
     default:
       return {
         jsonrpc: '2.0',
@@ -206,6 +282,12 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
   const name = options.name ?? 'video-studio'
   const version = options.version ?? '0.1.0'
   const probeOccupant = options.probeOccupant ?? ((targetPort: number) => probePortOccupant(targetPort, options.platform))
+  const context: ToolContext = options.context ?? {
+    storage: memoryToolStorage(),
+    root: process.env.ORCA_VIDEO_STUDIO_ROOT ?? null,
+    pluginDir: fileURLToPath(new URL('..', import.meta.url)),
+    queue: null
+  }
 
   let server: Server | null = null
   let starting: Promise<McpServerStatus> | null = null
@@ -255,7 +337,7 @@ export function createMcpServer(options: McpServerOptions = {}): McpServer {
       return
     }
 
-    const answer = handleRpcMessage(parsed as JsonRpcMessage, name, version)
+    const answer = await handleRpcMessage(parsed as JsonRpcMessage, name, version, context)
     if (answer === null) {
       res.statusCode = 204
       res.end()
