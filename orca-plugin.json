@@ -5,6 +5,11 @@
   "version": "0.1.0",
   "description": "The console for the video workflow: Episodes, Stages and acceptance in one place.",
   "license": "MIT",
+  "icon": "assets/icon.png",
+  "cover": {
+    "path": "assets/cover.png",
+    "alt": "Orca Video Studio: the name and one line on what the console is, above the nine Stages from script to hygiene drawn as a rail."
+  },
   "execution": "trusted-worker",
   "engines": {
     "orca": ">=1.4.300"
