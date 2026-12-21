@@ -7,11 +7,11 @@
 // are taken from a real git repository, because that is the reading `workspace.created` caches.
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
+import { createServer, request as httpRequest, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { JsonValue } from 'orca/host'
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import * as main from './worker'
 
 // Every activation starts an MCP server, and this file mounts the worker a dozen times in one
@@ -30,6 +30,16 @@ const IDLE_READING = {
   text: 'Video Studio · Idle',
   tone: 'neutral',
   tooltip: 'Video Studio · no Job is running or queued'
+}
+
+/** A descriptor shaped by the field table in Spec §4.1.1, with no Stage rows yet. */
+const EPISODE = {
+  schemaVersion: 1,
+  slug: 'ep-2026-03-launch',
+  title: '三月发布',
+  preset: { id: 'chaoai-v3', version: '3.0.0' },
+  paths: { script: 'script.md', shots: 'shots.json', deliveries: 'deliveries/' },
+  stages: {}
 }
 
 /** Waits for the worker's first report: the reading comes from storage, so it lands a tick later. */
@@ -64,6 +74,67 @@ function closeServer(server: Server): Promise<void> {
     server.closeAllConnections?.()
     server.close(() => resolve())
   })
+}
+
+/** The port the worker's MCP server actually bound: this file pins port 0, so it is ephemeral. */
+async function mcpPort(worker: TestWorker): Promise<number> {
+  const status = await worker.request('mcp.status')
+  if (status.state !== 'listening') assert.fail(`the MCP server is not listening: ${status.state}`)
+  return status.port
+}
+
+/** One JSON-RPC 2.0 call over POST /mcp, exactly as an MCP client makes it. */
+async function mcpCall(
+  port: number,
+  method: string,
+  params: Record<string, unknown>
+): Promise<Record<string, unknown>> {
+  const body = await new Promise<string>((resolve, reject) => {
+    const call = httpRequest(
+      {
+        hostname: '127.0.0.1',
+        port,
+        path: '/mcp',
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        timeout: 5000
+      },
+      (res) => {
+        let data = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk) => {
+          data += chunk
+        })
+        res.on('end', () => resolve(data))
+        res.on('error', reject)
+      }
+    )
+    call.on('error', reject)
+    call.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }))
+    call.end()
+  })
+  return JSON.parse(body) as Record<string, unknown>
+}
+
+/** A tool's answer, unwrapped from the JSON-RPC envelope and the MCP content block. */
+async function mcpTool(
+  port: number,
+  name: string,
+  args: Record<string, unknown> = {}
+): Promise<Record<string, unknown>> {
+  const answer = await mcpCall(port, 'tools/call', { name, arguments: args })
+  const result = answer['result'] as { content?: Array<{ text?: string }> } | undefined
+  const text = result?.content?.[0]?.text
+  if (typeof text !== 'string') assert.fail(`tools/call ${name} answered without text: ${JSON.stringify(answer)}`)
+  return JSON.parse(text) as Record<string, unknown>
+}
+
+/** One Episode folder with the input files the two machine-level Ports read. */
+function writeEpisode(dir: string): void {
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'episode.video.json'), JSON.stringify(EPISODE, null, 2))
+  writeFileSync(join(dir, 'script.md'), '# 口播稿\n')
+  writeFileSync(join(dir, 'shots.json'), '{ "shots": [] }\n')
 }
 
 test('activate() answers the status bar with a legal idle reading', async () => {
@@ -528,4 +599,65 @@ test('the cache refresh asks Orca and git, and reads nothing when no workspace i
     upstreamBranches: []
   })
   await worker.deactivate()
+})
+
+test('POST /mcp reads the queue this worker start owns, so a tool call sees the real Jobs', async () => {
+  const worker = await mountWorker(main)
+  const dir = mkdtempSync(join(tmpdir(), 'video-studio-worker-mcp-queue-'))
+  try {
+    writeEpisode(dir)
+    const first = await worker.request('queue.run', { dir, stage: 'voice' })
+    if (!first.ok || first.state !== 'running') assert.fail('the first request must start a Job')
+    const second = await worker.request('queue.run', { dir, stage: 'voice' })
+    if (!second.ok || second.state !== 'queued') assert.fail('the second request must be queued')
+
+    // The hard proof: the same two Jobs the worker holds, read over HTTP by a separate client.
+    const answer = await mcpTool(await mcpPort(worker), 'video.queue.status')
+    assert.equal(answer['ok'], true)
+    const jobs = answer['jobs'] as Array<{ id: string; state: string; port: string }>
+    assert.deepEqual(
+      jobs.map((job) => ({ id: job.id, state: job.state, port: job.port })),
+      [
+        { id: first.job.id, state: 'running', port: 'tts' },
+        { id: second.job.id, state: 'queued', port: 'tts' }
+      ]
+    )
+    const ports = answer['ports'] as Array<{ port: string; waiting: number; unrecovered: boolean }>
+    assert.deepEqual(
+      ports.map((port) => ({ port: port.port, waiting: port.waiting, unrecovered: port.unrecovered })),
+      [
+        { port: 'tts', waiting: 1, unrecovered: false },
+        { port: 'avatar-gpu', waiting: 0, unrecovered: false }
+      ]
+    )
+    // The status bar reading travels with it, instead of the private context's perpetual Idle.
+    const reading = answer['reading'] as { text: string; tone: string }
+    assert.equal(reading.text, '▸ TTS 1/2 · GPU 0/0')
+    assert.equal(reading.tone, 'accent')
+  } finally {
+    await worker.deactivate()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('POST /mcp reads the index a scan wrote through this worker, not a store of its own', async () => {
+  const worker = await mountWorker(main)
+  const root = mkdtempSync(join(tmpdir(), 'video-studio-worker-mcp-index-'))
+  try {
+    writeEpisode(join(root, EPISODE.slug))
+    const scanned = await worker.request('index.scan', { root })
+    if (!scanned.ok) assert.fail(scanned.error.message)
+    assert.equal(scanned.index.root, root)
+
+    // Without the injected storage this answers `{ episodes: [], total: 0 }`: a second, empty store.
+    const answer = await mcpTool(await mcpPort(worker), 'video.episode.list')
+    assert.equal(answer['total'], 1)
+    const episodes = answer['episodes'] as Array<{ slug: string; title: string; dir: string }>
+    assert.equal(episodes[0].slug, EPISODE.slug)
+    assert.equal(episodes[0].title, EPISODE.title)
+    assert.equal(episodes[0].dir, join(root, EPISODE.slug))
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
 })
