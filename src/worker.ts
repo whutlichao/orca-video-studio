@@ -6,7 +6,9 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { adoptEpisode, claimArtifacts } from './adopt.ts'
 import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
 import { correctIndex, listIndex, scanIndex } from './index.ts'
+import { planPort, probePort, runPort, startRunner } from './ports.ts'
 import type { ConsoleTab } from './protocol.ts'
+import { cancelRunner, pollRunner, recoverRunner } from './runner.ts'
 import { stageFinish, stagePlan, stageRecover, stageRun, stageStatus } from './stages.ts'
 
 /** The item the manifest contributes in `contributes.statusBarItems[0].id`. */
@@ -127,6 +129,21 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
   // 认账 is a separate act with its own destructive default: `dryRun` unless a caller says false.
   orca.panels.handle('episode.claimArtifacts', async ({ dir, dryRun }) => claimArtifacts({ dir, dryRun }))
+  // The eight Ports and the Runners under them (Spec §4.3). A Port answers three questions about one
+  // kind of work whatever Provider is bound to it; a Runner owns a Job from start to the exit it can
+  // still observe. Nothing here knows an engine's name: the Job carries the command line.
+  orca.panels.handle('port.probe', async ({ dir, port, providers }) => probePort({ dir, port, providers }))
+  orca.panels.handle('port.plan', async ({ dir, port, version, providers }) =>
+    planPort({ dir, port, version, providers })
+  )
+  orca.panels.handle('port.run', async (input) => runPort(input))
+  orca.panels.handle('runner.start', async (input) => startRunner(input))
+  orca.panels.handle('runner.poll', async ({ handle, waitCapMs }) => pollRunner(handle, waitCapMs))
+  orca.panels.handle('runner.cancel', async ({ handle }) => {
+    await cancelRunner(handle)
+    return { ok: true } as const
+  })
+  orca.panels.handle('runner.recover', async ({ handle }) => ({ handle: await recoverRunner(handle) }))
 }
 
 export function deactivate(): void {

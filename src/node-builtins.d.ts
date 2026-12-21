@@ -30,19 +30,47 @@ declare module 'node:fs' {
   export function mkdtempSync(prefix: string): string
   export function symlinkSync(target: string, path: string): void
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
+  /** Makes a stub executable executable: the T3 cases stand in for an engine with a real file. */
+  export function chmodSync(path: string, mode: number): void
 }
 
 declare module 'node:child_process' {
-  export type SpawnSyncResult = { status: number | null; stdout: string; stderr: string }
+  export type SpawnSyncResult = {
+    status: number | null
+    stdout: string
+    stderr: string
+    /** `code: 'ENOENT'` when the program could not be started at all: how a probe learns that. */
+    error?: { code?: string; message?: string }
+  }
   /**
    * Runs a program to completion and collects its output. The T9 case asks `git status` this way,
-   * which is a question with an answer rather than a change to the repository.
+   * which is a question with an answer rather than a change to the repository, and a Port's
+   * `probe()` asks a Provider whether it is there at all.
    */
   export function spawnSync(
     command: string,
     args?: readonly string[],
-    options?: { encoding: 'utf8' }
+    options?: { encoding: 'utf8'; timeout?: number }
   ): SpawnSyncResult
+
+  /** The parts of a child process the inline tier drives: start it, read it, stop it. */
+  export type ChildProcess = {
+    readonly pid: number | undefined
+    readonly stdout: { on(event: 'data', listener: (chunk: { toString(): string }) => void): void } | null
+    readonly stderr: { on(event: 'data', listener: (chunk: { toString(): string }) => void): void } | null
+    kill(signal?: string): boolean
+    on(event: 'exit', listener: (code: number | null, signal: string | null) => void): void
+    on(event: 'error', listener: (error: { code?: string; message?: string }) => void): void
+  }
+  /**
+   * Starts a program without waiting for it: the inline tier owns a Job from `start()` to the exit
+   * it observes in `poll()`. Output is piped, never inherited, so a Job cannot draw on a console.
+   */
+  export function spawn(
+    command: string,
+    args?: readonly string[],
+    options?: { cwd?: string; stdio?: readonly string[] }
+  ): ChildProcess
 }
 
 declare module 'node:path' {
@@ -63,4 +91,9 @@ declare module 'node:crypto' {
 
 declare module 'node:os' {
   export function tmpdir(): string
+}
+
+declare module 'node:url' {
+  /** Turns `import.meta.url` into the path a filesystem call takes, as the tests walk `src/`. */
+  export function fileURLToPath(url: string | URL): string
 }
