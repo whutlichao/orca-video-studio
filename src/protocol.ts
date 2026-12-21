@@ -15,6 +15,14 @@ import type {
 } from './ports.ts'
 import type { RunnerHandle, RunnerSnapshot } from './runner.ts'
 import type {
+  QueueAnswer,
+  QueueCancelAnswer,
+  QueueFinishAnswer,
+  QueueProgressAnswer,
+  QueueRecoverAnswer,
+  QueueRunAnswer
+} from './queue.ts'
+import type {
   StageFinishAnswer,
   StageName,
   StageOutcome,
@@ -218,6 +226,55 @@ declare module 'orca' {
      * queue it again until a person has checked.
      */
     'runner.recover': { input: { handle: RunnerHandle }; output: { handle: RunnerHandle | null } }
+
+    /**
+     * The machine-level serial queue over the `tts` and `avatar-gpu` Ports (Spec §4.10): what runs,
+     * what waits, what a person may do with each Job, and the reading the status bar draws. Reading
+     * it costs no write, so the Queue Tab may ask on every open and after every action.
+     */
+    'queue.get': { input: Record<string, never>; output: QueueAnswer }
+
+    /**
+     * Asks the queue to start one Stage: the admission door Spec §4.10 guard 1 describes. A Port
+     * with nothing running starts the Job at once and answers its Stage Run; a busy Port answers
+     * `queued` and starts nothing, so two Jobs never share one GPU; a Port whose run nobody can
+     * claim answers `unrecovered-run` and starts nothing at all.
+     */
+    'queue.run': {
+      input: { dir: string; stage: StageName; force?: boolean; runnerId?: string }
+      output: QueueRunAnswer
+    }
+
+    /**
+     * The Runner's callback for one Job (Spec §4.3.1's `StageRunResult`), answering through the
+     * Stage machine and then freeing the Port: settling a Job promotes the next one waiting on it.
+     */
+    'queue.finish': {
+      input: { jobId: string; result: StageOutcome }
+      output: QueueFinishAnswer
+    }
+
+    /**
+     * A Job's progress, as `RunContext.onProgress` reports it. Kept off the status bar on purpose:
+     * the reading changes when a Job starts or settles, never with the percentage (Spec §4.10).
+     */
+    'queue.progress': {
+      input: { jobId: string; done: number; total: number }
+      output: QueueProgressAnswer
+    }
+
+    /**
+     * Claims a `running` Job again after a restart whose Runner still owns it (Spec §4.2.3 rule 3).
+     * Until this is answered, the Port refuses new work with `unrecovered-run`; the Queue Tab
+     * offers this one action and `cancel`, and nothing else.
+     */
+    'queue.recover': { input: { jobId: string }; output: QueueRecoverAnswer }
+
+    /**
+     * Lets one Job go: a queued or waiting-on-a-person one is dropped, and a `running` one is closed
+     * as `failed{kind:"cancelled"}` so the descriptor never keeps claiming work nobody watches.
+     */
+    'queue.cancel': { input: { jobId: string }; output: QueueCancelAnswer }
   }
 
   /** What the worker pushes to open consoles; the status bar item's command is the only sender. */
@@ -227,5 +284,12 @@ declare module 'orca' {
      * item asks for (Spec §4.10); a closed console picks the Tab up from storage when it opens.
      */
     'console.tab': { tab: ConsoleTab; focus: boolean }
+
+    /**
+     * The queue changed: a Job started, settled, was cancelled, or a Port's claim went stale. The
+     * Queue Tab redraws from the answer it carries, so an open console never shows a Job that is
+     * already gone. Progress is deliberately not posted here.
+     */
+    'queue.changed': QueueAnswer
   }
 }

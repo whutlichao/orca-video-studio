@@ -15,6 +15,17 @@ const refresh = document.getElementById('refresh')
 const tabs = Array.from(document.querySelectorAll('[role="tab"][data-tab]'))
 const panels = Array.from(document.querySelectorAll('[role="tabpanel"][data-tab]'))
 
+// The Queue Tab's parts (Spec §4.10): the Port slots, the reading, and one row per Job.
+const queueEmpty = document.getElementById('queue-empty')
+const queueLive = document.getElementById('queue-live')
+const queueReading = document.getElementById('queue-reading')
+const queueJobs = document.getElementById('queue-jobs')
+const queueNote = document.getElementById('queue-note')
+const portSlots = {
+  tts: document.getElementById('queue-port-tts'),
+  'avatar-gpu': document.getElementById('queue-port-avatar-gpu')
+}
+
 function setWorker(state, text) {
   dot.dataset.state = state
   worker.textContent = text
@@ -32,6 +43,108 @@ function markUnavailable(error) {
 /** A Tab this build draws, whatever a stored name or a post says. */
 function knownTab(name) {
   return TABS.includes(name) ? name : FIRST_TAB
+}
+
+/** What one Port says: what runs on it, what waits, or that its run cannot be claimed. */
+function portReading(port) {
+  const waiting = port.waiting > 0 ? ` · ${port.waiting} waiting` : ''
+  if (port.unrecovered) return `unrecovered · 1 running${waiting} · recover or cancel`
+  if (!port.running) return `free · 0 running${waiting}`
+  return `1 running · ${port.running.stage} · ${port.running.episode}${waiting}`
+}
+
+/** The one line under a Job's name: why it waits, what broke, or how far it got. */
+function jobDetail(job) {
+  if (job.state === 'queued') return `${job.ahead ?? 0} ahead`
+  if (job.state === 'blocked') return `blocked: ${job.blockedReason ?? 'a person is needed'}`
+  if (job.state === 'failed') return `failed: ${job.error?.kind ?? 'error'}`
+  if (job.progress) return `${job.progress.done} of ${job.progress.total}`
+  return ''
+}
+
+/**
+ * One Job: its state, the Episode it belongs to, and exactly the actions the worker allows. A run
+ * nobody can claim arrives with `recover` and `cancel` and no way to ask for another (`Spec §4.10`
+ * guard 2), so this page never invents a button the queue would refuse.
+ */
+function jobRow(job) {
+  const row = document.createElement('li')
+  row.className = 'job'
+  row.dataset.job = job.id
+  row.dataset.state = job.state
+
+  const head = document.createElement('div')
+  head.className = 'job-head'
+  const name = document.createElement('span')
+  name.className = 'job-name'
+  name.textContent = `${job.stage} · ${job.episode}`
+  const state = document.createElement('span')
+  state.className = 'job-state'
+  state.textContent = job.state
+  head.appendChild(name)
+  head.appendChild(state)
+  row.appendChild(head)
+
+  const detail = jobDetail(job)
+  if (detail !== '') {
+    const line = document.createElement('span')
+    line.className = 'job-detail'
+    line.textContent = detail
+    row.appendChild(line)
+  }
+
+  const actions = document.createElement('div')
+  actions.className = 'job-actions'
+  for (const action of Array.isArray(job.actions) ? job.actions : []) {
+    const label = action === 'recover' ? 'Recover' : 'Cancel'
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'job-action'
+    button.dataset.action = action
+    button.textContent = label
+    button.setAttribute('aria-label', `${label} ${job.stage} · ${job.episode}`)
+    button.addEventListener('click', () => void actOnJob(job.id, action))
+    actions.appendChild(button)
+  }
+  if (actions.children.length > 0) row.appendChild(actions)
+  return row
+}
+
+/** Draws one `queue.get` answer: the Ports, the reading, and a row per Job. */
+function renderQueue(answer) {
+  const jobs = Array.isArray(answer?.jobs) ? answer.jobs : []
+  const ports = Array.isArray(answer?.ports) ? answer.ports : []
+  const empty = jobs.length === 0
+  queueEmpty.hidden = !empty
+  queueLive.hidden = empty
+  for (const port of ports) {
+    const slot = portSlots[port.port]
+    if (slot) slot.textContent = portReading(port)
+  }
+  if (typeof answer?.reading?.text === 'string') queueReading.textContent = answer.reading.text
+  queueJobs.replaceChildren(...jobs.map(jobRow))
+}
+
+/** Sends one action to the worker, then redraws from the answer: no ghost rows, no guessing. */
+async function actOnJob(jobId, action) {
+  queueNote.textContent = 'Working…'
+  try {
+    await orca.plugin.request(action === 'recover' ? 'queue.recover' : 'queue.cancel', { jobId })
+  } catch (error) {
+    queueNote.textContent = `Could not ${action} · ${error.code ?? 'error'}`
+    return
+  }
+  await refreshQueue()
+}
+
+/** Reads the queue as it is now. A Tab that fails to read says so instead of showing old rows. */
+async function refreshQueue() {
+  try {
+    renderQueue(await orca.plugin.request('queue.get'))
+    queueNote.textContent = ''
+  } catch (error) {
+    queueNote.textContent = `Queue unavailable · ${error.code ?? 'error'}`
+  }
 }
 
 /**
@@ -77,6 +190,7 @@ async function refreshConsole() {
     selectTab(stored.tab)
     const status = await orca.plugin.request('status.get')
     setWorker('ready', `Worker ready · start ${status.activationCount}`)
+    await refreshQueue()
     setNote('Checked just now')
   } catch (error) {
     markUnavailable(error)
@@ -90,10 +204,17 @@ for (const button of tabs) {
 }
 refresh.addEventListener('click', () => void refreshConsole())
 
-// The status bar item's command stores Queue and posts it, so an open console follows the press.
+// The status bar item's command stores Queue and posts it, so an open console follows the press —
+// and reads the queue again, because the press may be exactly what a person wants to see.
 orca.plugin.on('console.tab', (payload) => {
   if (!payload || typeof payload.tab !== 'string') return
   selectTab(payload.tab, { focus: payload.focus !== false })
+  if (payload.tab === 'queue') void refreshQueue()
+})
+
+// The worker posts the queue whenever a Job starts, settles or is let go; the Tab redraws from it.
+orca.plugin.on('queue.changed', (payload) => {
+  if (payload && typeof payload === 'object') renderQueue(payload)
 })
 
 // Draw the first Tab before the worker answers, then move to the one it remembered.
@@ -106,3 +227,4 @@ orca.plugin.request('status.get').then(
   (status) => setWorker('ready', `Worker ready · start ${status.activationCount}`),
   (error) => markUnavailable(error)
 )
+void refreshQueue()
