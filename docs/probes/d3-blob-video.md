@@ -339,7 +339,7 @@ false, true, 1                 # 结束：与开始时一致，visible=true
 UNLOAD_DONE_AT 2026-12-21T14:24:37Z
 ```
 
-探测全程**没有隐藏、没有最小化、也没有激活过 Orca 窗口**（`visible` 恒为 `true`，`frontmost` 恒为 `false`）；`plugin open` 与 `plugin shot` 都不抢前台，因此本次不需要动用 Owner 授权的「短暂隐藏窗口」。
+探测全程**没有隐藏、没有最小化、也没有主动激活过 Orca 窗口**（本次没有调用任何改可见性或 `activate` 的语句）；采样到的两次 `frontmost` —— 开始时与 `dev unload` 后各一次 —— 都是 `false`，`visible` 恒为 `true`。交付收尾的最后一次复核读到 `frontmost=true`（窗口仍 `visible=true`），那是这次复核之前的窗口切换留下的，不在探测窗口内。`plugin open` 与 `plugin shot` 都不抢前台，因此本次不需要动用 Owner 授权的「短暂隐藏窗口」。
 
 ## 结论与影响
 
