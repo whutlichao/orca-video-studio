@@ -66,8 +66,10 @@ function countActivation(orca: OrcaWorkerApi): Promise<number> {
  */
 function reportReading(orca: OrcaWorkerApi): void {
   if (queue === null) return
+  // `publish` already swallows a host without a status bar; reaching this catch means the reading
+  // itself could not be assembled, which is worth a log rather than a silent absence.
   void queue.publish().catch((error: unknown) => {
-    orca.log(`status bar unavailable: ${String(error)}`)
+    orca.log(`status bar reading failed: ${String(error)}`)
   })
 }
 

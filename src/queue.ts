@@ -494,13 +494,23 @@ export function createQueue(orca: OrcaWorkerApi, itemId: string): Queue {
     return { jobs: jobs.map((job) => (job.id === waiting.id ? running : job)), started: running }
   }
 
-  /** The Job a settled Stage Run leaves behind: `succeeded` and `skipped` need no queue slot. */
-  function settle(job: StoredJob, state: StageOutcome): StoredJob | null {
-    if (state.state === 'succeeded' || state.state === 'skipped') return null
-    if (state.state === 'blocked') {
-      return { ...job, state: 'blocked', blockedReason: state.reason }
+  /**
+   * The Job a settled Stage Run leaves behind, and the state to answer with. `succeeded` and
+   * `skipped` need no queue slot; `blocked` and `failed` stay where a person can see and clear them.
+   */
+  function settleOutcome(job: StoredJob, outcome: StageOutcome): { state: StageOutcome['state']; job: StoredJob | null } {
+    switch (outcome.state) {
+      case 'succeeded':
+      case 'skipped':
+        return { state: outcome.state, job: null }
+      case 'blocked':
+        return { state: 'blocked', job: { ...job, state: 'blocked', blockedReason: outcome.reason } }
+      case 'failed':
+        return {
+          state: 'failed',
+          job: { ...job, state: 'failed', error: { kind: outcome.error.kind, message: outcome.error.message } }
+        }
     }
-    return { ...job, state: 'failed', error: { kind: state.error.kind, message: state.error.message } }
   }
 
   /** The view of one Job in the answer just built; it was in `jobs`, so a miss is a bug. */
@@ -616,7 +626,8 @@ export function createQueue(orca: OrcaWorkerApi, itemId: string): Queue {
       }
       const settled = stageFinish(job.dir, { stage: job.stage, stageRunId: job.id, result: input.result })
       if (!settled.ok) return { ok: false, error: settled.error }
-      const left = settle(job, input.result)
+      const settledOutcome = settleOutcome(job, input.result)
+      const left = settledOutcome.job
       claimed.delete(job.id)
       const withoutJob =
         left === null ? jobs.filter((entry) => entry.id !== job.id) : jobs.map((entry) => (entry.id === job.id ? left : entry))
@@ -625,7 +636,7 @@ export function createQueue(orca: OrcaWorkerApi, itemId: string): Queue {
       const reported = await announce(promoted.jobs)
       return {
         ok: true,
-        state: input.result.state,
+        state: settledOutcome.state,
         job: left === null ? null : viewIn(reported, left.id),
         started: promoted.started === null ? null : viewIn(reported, promoted.started.id)
       }

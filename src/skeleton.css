@@ -47,9 +47,9 @@ body {
   color: var(--orca-muted-foreground);
 }
 
-.refresh {
-  flex: none;
-  padding: 3px 8px;
+/* The two small buttons of the page: the header's Refresh and a Job's actions share one shape. */
+.refresh,
+.job-action {
   font: inherit;
   font-size: 11px;
   color: var(--orca-secondary-foreground);
@@ -59,12 +59,19 @@ body {
   cursor: pointer;
 }
 
-.refresh:hover {
+.refresh {
+  flex: none;
+  padding: 3px 8px;
+}
+
+.refresh:hover,
+.job-action:hover {
   color: var(--orca-accent-foreground);
   background: var(--orca-accent);
 }
 
-.refresh:focus-visible {
+.refresh:focus-visible,
+.job-action:focus-visible {
   outline: 2px solid var(--orca-ring);
   outline-offset: 1px;
 }
@@ -332,23 +339,6 @@ body {
 
 .job-action {
   padding: 2px 8px;
-  font: inherit;
-  font-size: 11px;
-  color: var(--orca-secondary-foreground);
-  background: var(--orca-secondary);
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-  cursor: pointer;
-}
-
-.job-action:hover {
-  color: var(--orca-accent-foreground);
-  background: var(--orca-accent);
-}
-
-.job-action:focus-visible {
-  outline: 2px solid var(--orca-ring);
-  outline-offset: 1px;
 }
 
 .queue-note {
