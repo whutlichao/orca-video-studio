@@ -1,7 +1,8 @@
 /* global orca */
-// The console at M0: five Tabs, each an empty state, over the Tab a person left open (Spec §4.10).
-// Nothing here reads an Episode or writes any file. The worker owns the remembered Tab and the
-// status bar item; this page only asks for the Tab, draws it, and tells the worker what was picked.
+// The console at M0 wrote five Tabs of empty state; M1 fills them. The worker still owns the
+// remembered Tab and the status bar item, and this page now also draws the machine-level queue and
+// one Episode's Acceptance (Spec §4.10): the Gates with their readings, the items a person signs,
+// the frames as inline images, and the one click that opens the Review Desk in a browser.
 // `orca` is the frame shell's global (types/orca-frame.d.ts), defined before this script runs.
 // The five names below are the same ones src/worker.ts validates: a frame cannot import the worker's
 // module, so the list appears on both sides of the bridge.
@@ -25,6 +26,20 @@ const portSlots = {
   tts: document.getElementById('queue-port-tts'),
   'avatar-gpu': document.getElementById('queue-port-avatar-gpu')
 }
+
+// The Acceptance Tab's parts (Spec §4.10): the verdict, the Gate rows, the human items, the frames
+// and the two actions. The empty state stays until an Episode has an Acceptance to draw.
+const acceptanceEmpty = document.getElementById('acceptance-empty')
+const acceptanceLive = document.getElementById('acceptance-live')
+const acceptanceVerdict = document.getElementById('acceptance-verdict')
+const acceptanceEpisode = document.getElementById('acceptance-episode')
+const acceptanceReading = document.getElementById('acceptance-reading')
+const acceptanceGates = document.getElementById('acceptance-gates')
+const acceptanceReview = document.getElementById('acceptance-review')
+const acceptanceFrames = document.getElementById('acceptance-frames')
+const acceptanceNote = document.getElementById('acceptance-note')
+const acceptanceRerun = document.getElementById('acceptance-rerun')
+const acceptanceDesk = document.getElementById('acceptance-desk')
 
 function setWorker(state, text) {
   dot.dataset.state = state
@@ -148,6 +163,275 @@ async function refreshQueue() {
 }
 
 /**
+ * One reading in its own unit. The unit belongs to the Preset's Gate file, so this table only prints
+ * a number the worker already compared: it decides no threshold.
+ */
+function unitText(value, unit) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—'
+  switch (unit) {
+    case 'ratio':
+      return `${(value * 100).toFixed(1)}%`
+    case 'percent':
+      return `${value.toFixed(1)}%`
+    case 'ms':
+      return `${value.toFixed(1)} ms`
+    case 's':
+      return `${value.toFixed(2)} s`
+    case 'LUFS':
+      return `${value.toFixed(1)} LUFS`
+    case 'dBTP':
+      return `${value.toFixed(1)} dBTP`
+    case 'chars':
+      return `${Math.round(value)} chars`
+    default:
+      return Number.isInteger(value) ? String(value) : value.toFixed(2)
+  }
+}
+
+/** How a Gate compares: at least, at most, or exactly. */
+function compareText(check) {
+  if (check.compare === 'min') return '≥'
+  if (check.compare === 'max') return '≤'
+  return '='
+}
+
+/** The room left, signed: a shortfall reads as a minus, never as a bare number. */
+function marginText(check) {
+  const delta = check.delta ?? 0
+  return `${delta < 0 ? '-' : '+'}${unitText(Math.abs(delta), check.unit)}`
+}
+
+/**
+ * One check: what it compares, the reading, the threshold and the room left (Spec §4.10's 逐条读数).
+ * A Gate nobody measured says exactly that instead of printing a zero it never had.
+ */
+function checkRow(check) {
+  const row = document.createElement('span')
+  row.className = 'gate-check'
+  row.dataset.metric = check.metric
+  row.dataset.passed = String(check.passed)
+  const bound = `${compareText(check)} ${unitText(check.threshold, check.unit)}`
+  row.textContent =
+    check.actual === null
+      ? `${check.label} · not measured (needs ${bound})`
+      : `${check.label} · ${unitText(check.actual, check.unit)} ${bound} (${marginText(check)})`
+  return row
+}
+
+/** One Gate: its id and title, pass or fail, every check, and where the reading came from. */
+function gateRow(gate) {
+  const row = document.createElement('li')
+  row.className = 'gate'
+  row.dataset.gate = gate.id
+  row.dataset.passed = String(gate.passed)
+  row.dataset.severity = gate.severity
+
+  const head = document.createElement('div')
+  head.className = 'gate-head'
+  const name = document.createElement('span')
+  name.className = 'gate-name'
+  name.textContent = `${gate.id} · ${gate.title}`
+  const state = document.createElement('span')
+  state.className = 'gate-state'
+  state.textContent = gate.passed ? 'pass' : 'fail'
+  head.appendChild(name)
+  head.appendChild(state)
+  row.appendChild(head)
+
+  for (const check of Array.isArray(gate.checks) ? gate.checks : []) row.appendChild(checkRow(check))
+  if (Array.isArray(gate.evidence) && gate.evidence.length > 0) {
+    const evidence = document.createElement('span')
+    evidence.className = 'gate-evidence'
+    evidence.textContent = gate.evidence.join(' · ')
+    row.appendChild(evidence)
+  }
+  return row
+}
+
+/** The one line the Tab leads with, and the only place a verdict is turned into words. */
+function verdictText(report) {
+  const review = Array.isArray(report.review) ? report.review : []
+  const gates = Array.isArray(report.gates) ? report.gates : []
+  const unsigned = review.filter((item) => !item.signed).length
+  if (report.verdict === 'passed') return `Passed · ${gates.length} Gates and ${review.length} review items signed`
+  if (report.verdict === 'awaiting-review') {
+    return `Awaiting review · the machine Gates pass, ${unsigned} of ${review.length} items unsigned`
+  }
+  if (report.verdict === 'failed') {
+    const blocking = Array.isArray(report.blocking) && report.blocking.length > 0 ? report.blocking.join(', ') : 'a Gate'
+    return `Failed · ${blocking} ${blocking.includes(',') ? 'block' : 'blocks'}`
+  }
+  return 'Not measured yet · no reading covers these Gates'
+}
+
+/** One human review item: its words and the one action that changes it (Spec §4.10's 标记已复核). */
+function reviewRow(item) {
+  const row = document.createElement('li')
+  row.className = 'review-item'
+  row.dataset.item = item.id
+  row.dataset.signed = String(item.signed)
+
+  const label = document.createElement('span')
+  label.className = 'review-label'
+  label.textContent = `${item.id} · ${item.label}`
+
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.className = 'review-action'
+  button.dataset.action = item.signed ? 'unsign' : 'sign'
+  button.textContent = item.signed ? 'Signed' : 'Sign'
+  button.setAttribute('aria-pressed', String(item.signed))
+  button.setAttribute('aria-label', `${item.signed ? 'Unsign' : 'Sign'} ${item.id}: ${item.label}`)
+  button.addEventListener('click', () => void signItem(item.id, item.signed !== true))
+
+  row.appendChild(label)
+  row.appendChild(button)
+  return row
+}
+
+/**
+ * One frame, as D2 measured it: an `<img>` with a `data:` URL draws in an HTML panel, while a
+ * components panel's `Image` refuses one. D2 also measured that the failure is silent, so this
+ * checks the decoded pixels itself and falls back to the file's name and the Review Desk.
+ */
+function frameFigure(frame) {
+  const figure = document.createElement('figure')
+  figure.className = 'frame'
+  figure.dataset.frame = frame.name
+
+  const image = document.createElement('img')
+  image.className = 'frame-image'
+  image.alt = frame.name
+  image.loading = 'lazy'
+
+  const fallback = document.createElement('p')
+  fallback.className = 'frame-fallback'
+  fallback.hidden = true
+  fallback.textContent = `${frame.name} · this panel could not draw it; open the Review Desk to see the frame`
+
+  const broke = () => {
+    image.hidden = true
+    fallback.hidden = false
+  }
+  image.addEventListener('load', () => {
+    if (image.complete === true && image.naturalWidth > 0) return
+    broke()
+  })
+  image.addEventListener('error', broke)
+  image.src = frame.dataUrl
+
+  const name = document.createElement('figcaption')
+  name.className = 'frame-name'
+  name.textContent = frame.name
+
+  figure.appendChild(image)
+  figure.appendChild(fallback)
+  figure.appendChild(name)
+  return figure
+}
+
+/** A file the worker could not turn into an image: named, with the reason, and never an empty box. */
+function unreadableFigure(entry) {
+  const figure = document.createElement('figure')
+  figure.className = 'frame'
+  figure.dataset.frame = entry.name
+  const fallback = document.createElement('p')
+  fallback.className = 'frame-fallback'
+  fallback.textContent = `${entry.name} · ${entry.reason}; open the Review Desk to see the frame`
+  figure.appendChild(fallback)
+  return figure
+}
+
+/** Draws one `acceptance.get` answer, or the empty state and why there is nothing to draw. */
+function renderAcceptance(answer) {
+  if (!answer || answer.ok !== true) {
+    acceptanceEmpty.hidden = false
+    acceptanceLive.hidden = true
+    acceptanceNote.textContent = answer && answer.error ? answer.error.message : ''
+    return
+  }
+
+  const report = answer.report ?? {}
+  acceptanceEmpty.hidden = true
+  acceptanceLive.hidden = false
+  acceptanceVerdict.dataset.verdict = String(report.verdict ?? 'incomplete')
+  acceptanceVerdict.textContent = verdictText(report)
+  acceptanceEpisode.textContent = `${answer.episode.slug} · ${answer.preset.id} ${answer.preset.version}`
+  acceptanceReading.textContent =
+    answer.readings === null || answer.readings === undefined
+      ? 'Nothing measured yet · no reading document for this Episode'
+      : `${answer.readings.source} · ${answer.readings.measuredAt} · ${answer.readings.path}`
+  acceptanceGates.replaceChildren(...(Array.isArray(report.gates) ? report.gates : []).map(gateRow))
+  acceptanceReview.replaceChildren(...(Array.isArray(report.review) ? report.review : []).map(reviewRow))
+  acceptanceFrames.replaceChildren(
+    ...(Array.isArray(answer.frames) ? answer.frames : []).map(frameFigure),
+    ...(Array.isArray(answer.unreadableFrames) ? answer.unreadableFrames : []).map(unreadableFigure)
+  )
+  // The address is the worker's, so this page never carries a port or a host of its own.
+  acceptanceDesk.dataset.url = answer.reviewDesk?.url ?? ''
+  acceptanceNote.textContent = ''
+}
+
+/** Signs one review item and redraws from the worker: a signature nothing re-read would be a ghost. */
+async function signItem(item, signed) {
+  acceptanceNote.textContent = 'Working…'
+  try {
+    await orca.plugin.request('acceptance.sign', { item, signed })
+  } catch (error) {
+    acceptanceNote.textContent = `Could not sign ${item} · ${error.code ?? 'error'}`
+    return
+  }
+  await refreshAcceptance()
+}
+
+/** Judges again and records what it found, then redraws from the recorded answer. */
+async function rerunGates() {
+  acceptanceNote.textContent = 'Judging…'
+  try {
+    await orca.plugin.request('acceptance.judge')
+  } catch (error) {
+    acceptanceNote.textContent = `Could not rerun the Gates · ${error.code ?? 'error'}`
+    return
+  }
+  await refreshAcceptance()
+}
+
+/**
+ * Opens the Review Desk in the default browser (Spec §4.10's 双轨). The frame only allows this on a
+ * press, and a window nobody can see cannot ask for consent, so a refusal leaves the address on
+ * screen for a person to open by hand.
+ */
+async function openReviewDesk() {
+  const url = acceptanceDesk.dataset.url ?? ''
+  if (url === '') {
+    acceptanceNote.textContent = 'No Review Desk address yet: judge an Episode first.'
+    return
+  }
+  if (!orca.shell || typeof orca.shell.openExternal !== 'function') {
+    acceptanceNote.textContent = `This panel cannot open a browser (desktop only). Open ${url} yourself.`
+    return
+  }
+  try {
+    const answer = await orca.shell.openExternal(url)
+    acceptanceNote.textContent =
+      answer && answer.opened === true ? '' : `Open it yourself: ${url} (${answer?.reason ?? 'not opened'})`
+  } catch (error) {
+    acceptanceNote.textContent = `Could not open ${url} · ${error.code ?? 'error'}; open it yourself.`
+  }
+}
+
+/** Reads the Acceptance as it is now. A failed read keeps the empty state and says what broke. */
+async function refreshAcceptance() {
+  try {
+    renderAcceptance(await orca.plugin.request('acceptance.get'))
+  } catch (error) {
+    acceptanceEmpty.hidden = false
+    acceptanceLive.hidden = true
+    acceptanceNote.textContent = `Acceptance unavailable · ${error.code ?? 'error'}`
+  }
+}
+
+/**
  * Draws one Tab and hides the other four. `remember` asks the worker to keep the pick; `focus`
  * puts keyboard focus there, which is what pressing the status bar item asks the console to do.
  */
@@ -180,8 +464,8 @@ function onTabKeydown(event) {
 }
 
 /**
- * The manual refresh: re-asks the worker for the remembered Tab and for its liveness. M0 has no
- * data behind the Tabs yet, and nothing here ever asks the worker to redraw the status bar.
+ * The manual refresh: re-asks the worker for the remembered Tab and for its liveness, then for the
+ * queue and the Acceptance. Nothing here ever asks the worker to redraw the status bar.
  */
 async function refreshConsole() {
   setNote('Checking…')
@@ -191,6 +475,7 @@ async function refreshConsole() {
     const status = await orca.plugin.request('status.get')
     setWorker('ready', `Worker ready · start ${status.activationCount}`)
     await refreshQueue()
+    await refreshAcceptance()
     setNote('Checked just now')
   } catch (error) {
     markUnavailable(error)
@@ -203,6 +488,8 @@ for (const button of tabs) {
   button.addEventListener('keydown', onTabKeydown)
 }
 refresh.addEventListener('click', () => void refreshConsole())
+acceptanceRerun.addEventListener('click', () => void rerunGates())
+acceptanceDesk.addEventListener('click', () => void openReviewDesk())
 
 // The status bar item's command stores Queue and posts it, so an open console follows the press —
 // and reads the queue again, because the press may be exactly what a person wants to see.
@@ -210,6 +497,7 @@ orca.plugin.on('console.tab', (payload) => {
   if (!payload || typeof payload.tab !== 'string') return
   selectTab(payload.tab, { focus: payload.focus !== false })
   if (payload.tab === 'queue') void refreshQueue()
+  if (payload.tab === 'acceptance') void refreshAcceptance()
 })
 
 // The worker posts the queue whenever a Job starts, settles or is let go; the Tab redraws from it.
@@ -228,3 +516,4 @@ orca.plugin.request('status.get').then(
   (error) => markUnavailable(error)
 )
 void refreshQueue()
+void refreshAcceptance()

@@ -18,7 +18,7 @@ declare module 'node:fs' {
    * there: decoding those bytes as text would hash a lossy reading instead of the file.
    */
   export function readFileSync(path: string | URL): Uint8Array
-  export function writeFileSync(path: string, text: string): void
+  export function writeFileSync(path: string, data: string | Uint8Array): void
   export function copyFileSync(from: string, to: string): void
   export function existsSync(path: string): boolean
   export function readdirSync(path: string): string[]
@@ -83,10 +83,12 @@ declare module 'node:path' {
 }
 
 declare module 'node:crypto' {
-  export function createHash(algorithm: string): {
-    update(data: string, encoding: 'utf8'): { digest(encoding: 'hex'): string }
-    update(data: Uint8Array): { digest(encoding: 'hex'): string }
+  export type Hash = {
+    update(data: string, encoding?: 'utf8'): Hash
+    update(data: Uint8Array): Hash
+    digest(encoding: 'hex'): string
   }
+  export function createHash(algorithm: string): Hash
 }
 
 declare module 'node:os' {
@@ -97,3 +99,15 @@ declare module 'node:url' {
   /** Turns `import.meta.url` into the path a filesystem call takes, as the tests walk `src/`. */
   export function fileURLToPath(url: string | URL): string
 }
+
+/**
+ * The two ambient globals this plugin's own code needs. `Buffer` is how the Acceptance turns a
+ * frame's bytes into the `data:` URL D2 says the HTML panel draws; `process.env` is how T5 finds
+ * the gold script when it is not at its usual path on this machine.
+ */
+declare const Buffer: {
+  from(bytes: Uint8Array): { toString(encoding: 'base64'): string }
+  from(text: string, encoding: 'base64'): Uint8Array
+}
+
+declare const process: { env: Record<string, string | undefined> }
