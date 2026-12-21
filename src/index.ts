@@ -161,13 +161,7 @@ function refusal(code: IndexErrorCode, message: string): IndexRefusal {
   return { code, message }
 }
 
-/** Shaped like Orca's host errors, so a panel reads `invalid_params` rather than `action_failed`. */
-function invalidParams(message: string): Error {
-  return Object.assign(new Error(message), { code: 'invalid_params' })
-}
-
-/**
- * A folder Spec §4.8.1 keeps out of the index. A leading dot is tooling state (`.cache`, `.git`),
+/** A folder Spec §4.8.1 keeps out of the index. A leading dot is tooling state (`.cache`, `.git`),
  * and the named ones are rebuilt by a delivery run; neither is an Episode, so neither is an entry.
  */
 function isExcluded(slug: string): boolean {
@@ -178,27 +172,14 @@ function isExcluded(slug: string): boolean {
  * The version folder names under `<dir>/deliveries/`, as `deliveries/vN`. Only a full `v<digits>`
  * counts: a scratch `tmp/` and a retired `v2_superseded_…/` are not Deliveries a Gate could pass.
  */
-function deliveryVersions(dir: string): string[] {
+function deliveryVersions(dir: string, names: readonly string[]): string[] {
+  if (!names.includes(DELIVERIES_DIR)) return []
   const deliveries = join(dir, DELIVERIES_DIR)
-  if (!existsSync(deliveries) || !lstatSync(deliveries).isDirectory()) return []
+  if (!lstatSync(deliveries).isDirectory()) return []
   return readdirSync(deliveries)
     .filter((name) => VERSION_DIR.test(name))
     .sort(byName)
     .map((name) => `${DELIVERIES_DIR}/${name}`)
-}
-
-/** The versioned scripts and copies beside a folder's own files: `copy_v1.md`, `script_v3_90s.md`. */
-function scriptRevisions(dir: string): string[] {
-  return readdirSync(dir)
-    .filter((name) => SCRIPT_REVISION.test(name))
-    .sort(byName)
-}
-
-/** The retired descriptor name in `dir`, if one is there. The canonical name always wins. */
-function aliasFile(dir: string): string | undefined {
-  return readdirSync(dir)
-    .filter((name) => name.endsWith(ALIAS_SUFFIX))
-    .sort(byName)[0]
 }
 
 function entry(
@@ -245,21 +226,27 @@ function readFolder(root: string, slug: string): IndexEntry | undefined {
     }
   }
 
-  const versions = deliveryVersions(dir)
-  const revisions = scriptRevisions(dir)
+  // One read of the folder: every rule below is decided from the same listing, so two rules can
+  // never disagree about what was there.
+  const names = readdirSync(dir).sort(byName)
+  const versions = deliveryVersions(dir, names)
+  const revisions = names.filter((name) => SCRIPT_REVISION.test(name))
   const kind: IndexKind =
-    TEMPLATE_SUFFIX.test(slug) || (existsSync(join(dir, TEMPLATE_DIR)) && versions.length === 0)
+    TEMPLATE_SUFFIX.test(slug) ||
+    (names.includes(TEMPLATE_DIR) &&
+      lstatSync(join(dir, TEMPLATE_DIR)).isDirectory() &&
+      versions.length === 0)
       ? 'template'
       : 'episode'
 
   // ① A descriptor is a declaration: it tells the truth about every other rule, so nothing else
   //    is consulted. Finding it is all a scan does with it — reading one is `descriptor.read`.
-  if (existsSync(join(dir, DESCRIPTOR_FILE))) {
+  if (names.includes(DESCRIPTOR_FILE)) {
     return entry(slug, kind, 'declared', [DESCRIPTOR_FILE])
   }
 
   // ② The retired extension, which only answers because ① was not there.
-  const alias = aliasFile(dir)
+  const alias = names.find((name) => name.endsWith(ALIAS_SUFFIX))
   if (alias !== undefined) return entry(slug, kind, 'alias', [alias])
 
   // ③ The heuristic wants both halves: a Delivery to deliver from and a versioned script to have
@@ -460,8 +447,9 @@ export async function listIndex(store: IndexStore): Promise<IndexListAnswer> {
  * Records a person's answer for one folder, and brings the remembered index along so a console
  * shows it without waiting for a rescan. Every later scan applies it too, ahead of the heuristic.
  *
- * Refuses a kind Spec §4.8.1 does not have, rather than storing it: a correction is the one answer
- * the index cannot check for itself, so it must at least be one of the three.
+ * Refuses anything it could not store as a correction — a slug that is not one, or a kind Spec
+ * §4.8.1 does not have — because a correction is the one answer the index cannot check for itself,
+ * so it must at least be one of the three for a folder that has a name.
  */
 export async function correctIndex(
   store: IndexStore,
@@ -469,7 +457,10 @@ export async function correctIndex(
   kind: unknown
 ): Promise<IndexCorrectAnswer> {
   if (typeof slug !== 'string' || slug === '') {
-    throw invalidParams(`no Episode slug was given to correct: ${String(slug)}`)
+    return {
+      ok: false,
+      error: refusal('index-correction-invalid', `no Episode slug was given to correct: ${String(slug)}`)
+    }
   }
   if (!isKind(kind)) {
     return {

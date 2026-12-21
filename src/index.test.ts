@@ -417,14 +417,21 @@ test('refuses a root that is not there, instead of reporting an empty index', as
   })
 })
 
-test('refuses a kind the three values do not cover, instead of storing it', async () => {
+test('refuses a correction it could not store, instead of storing it', async () => {
   await withRoot(async (worker, root) => {
     buildRoot(root)
     await scan(worker, root)
 
-    const answer = await worker.request('index.correct', { slug: 'ep-guessed', kind: 'preset' as never })
-    if (answer.ok) assert.fail('preset is not a kind this index has')
-    assert.equal(answer.error.code, 'index-correction-invalid')
+    // A kind Spec §4.8.1 does not have: `preset` is a real word in this plugin, and not this one.
+    const kind = await worker.request('index.correct', { slug: 'ep-guessed', kind: 'preset' as never })
+    if (kind.ok) assert.fail('preset is not a kind this index has')
+    assert.equal(kind.error.code, 'index-correction-invalid')
+
+    // A slug that is not one cannot name a folder, so there is nothing to correct.
+    const slug = await worker.request('index.correct', { slug: '', kind: 'episode' })
+    if (slug.ok) assert.fail('an empty slug names no folder')
+    assert.equal(slug.error.code, 'index-correction-invalid')
+
     // A refused correction leaves storage as it was, so the next scan guesses as before.
     assert.equal(worker.host.data().storage['index.corrections'], undefined)
   })
