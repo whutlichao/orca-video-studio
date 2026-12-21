@@ -190,12 +190,17 @@ function decodeRelaxed(stored: unknown): string[] {
  * Which branches in that repository have an upstream, asked of git — the one reading H4 needs and
  * cannot take inside a hook (Spec §4.7.2 rule 2). One process for the whole repository, not one per
  * branch, and a repository git refuses to read answers `[]` rather than a guess.
+ *
+ * The timeout is a quarter of the host's 2 s hook budget, not the reading's own patience: this runs
+ * outside a hook, but the worker is still one event loop, so a `git` blocked on a network folder
+ * would hold a judgement behind it. A repository that slow answers `[]` — H4 then passes, which is
+ * the same thing Orca does when a hook outruns its budget.
  */
 function upstreamBranchesAt(root: string): string[] {
   const run = spawnSync(
     'git',
     ['-C', root, 'for-each-ref', '--format=%(refname:short)%09%(upstream:short)', 'refs/heads'],
-    { encoding: 'utf8', timeout: 2_000 }
+    { encoding: 'utf8', timeout: 500 }
   )
   if (run.status !== 0) return []
   const branches: string[] = []
