@@ -24,6 +24,13 @@ import type {
   QueueRunAnswer
 } from './queue.ts'
 import type {
+  MediaChunkAnswer,
+  MediaMetaAnswer,
+  MediaTarget,
+  RerenderAnswer,
+  ReviewPicture
+} from './review-editor.ts'
+import type {
   StageFinishAnswer,
   StageName,
   StageOutcome,
@@ -304,6 +311,45 @@ declare module 'orca' {
     'acceptance.sign': {
       input: { dir?: string; item: string; signed?: boolean }
       output: AcceptanceSignAnswer
+    }
+
+    /**
+     * Media Bridge (ADR-0007, D3): the bytes of one Note image or one Shot clip, as a count and a
+     * chunking — never a path. `dir` names an Episode folder for a test; a frame never sends one.
+     */
+    'media.meta': {
+      input: { dir?: string; review?: string | null; target: MediaTarget }
+      output: MediaMetaAnswer
+    }
+
+    /** One chunk of that file: independently base64-padded, decoded one chunk at a time in the frame. */
+    'media.chunk': {
+      input: { dir?: string; review?: string | null; target: MediaTarget; index: number }
+      output: MediaChunkAnswer
+    }
+
+    /**
+     * What the Review Desk's own folder already holds (Spec §4.8.3): the Shot list, the Note list,
+     * the queue's ids and each Note folder's images, read and never written.
+     */
+    'review.picture': {
+      input: { dir?: string; review?: string | null } | undefined
+      output: ReviewPicture
+    }
+
+    /**
+     * The Rerender plan (Spec §4.9.1): only the Shots a Note touches, plus `neighbors` either side;
+     * the rest keep the artifact hash the answer carries.
+     */
+    'review.rerender': {
+      input: {
+        dir?: string
+        review?: string | null
+        document: JsonValue
+        notes?: string[]
+        neighbors?: number | boolean
+      }
+      output: RerenderAnswer
     }
   }
 

@@ -3,24 +3,64 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Episode</title>
+    <title>Review desk</title>
     <link rel="stylesheet" href="./skeleton.css" />
   </head>
   <body>
     <header class="head">
-      <h1>Episode</h1>
-      <span class="phase">Reserved</span>
+      <h1>Review desk</h1>
+      <span class="phase" id="editor-phase">Loading…</span>
     </header>
 
-    <main class="stage">
-      <section class="empty">
-        <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
-          <rect x="4" y="4" width="16" height="16" rx="2.5" />
-          <path d="M8 9h8M8 12.5h8M8 16h5" />
-        </svg>
-        <h2>No Episode view yet</h2>
-        <p>This editor holds the .video.json slot. It does not read or change the file yet.</p>
+    <main class="review-desk">
+      <section class="conflicts" id="conflicts" hidden>
+        <div class="conflicts-head">
+          <h2>Conflicts</h2>
+          <span id="conflict-count">0</span>
+        </div>
+        <p class="reading">Nothing is written while a conflict stands.</p>
+        <ul class="conflict-list" id="conflict-list"></ul>
+      </section>
+
+      <section id="document-state">
+        <p class="reading" id="document-summary">No document loaded.</p>
+      </section>
+
+      <section id="shots-section">
+        <h2 class="section-title">Shots</h2>
+        <ul class="shots" id="shots"></ul>
+      </section>
+
+      <section id="notes-section">
+        <h2 class="section-title">Notes</h2>
+        <ul class="notes" id="notes"></ul>
+        <div class="note-create">
+          <select id="note-shot" aria-label="Shot for new note"></select>
+          <input id="note-text" type="text" placeholder="Describe what to change" aria-label="New note text" />
+          <button type="button" class="action" id="note-add">Add note</button>
+        </div>
+      </section>
+
+      <section id="rerender-section">
+        <h2 class="section-title">Rerender</h2>
+        <div class="rerender-controls">
+          <label><input type="checkbox" id="rerender-neighbors" /> Include neighbours</label>
+          <button type="button" class="action" id="rerender-plan">Plan rerender</button>
+        </div>
+        <ul class="rerender" id="rerender-list"></ul>
+        <p class="reading" id="rerender-note" role="status"></p>
+      </section>
+
+      <section id="disk-section">
+        <h2 class="section-title">Review folder</h2>
+        <p class="reading" id="disk-reading">Checking review folder…</p>
       </section>
     </main>
+
+    <footer class="foot">
+      <span id="editor-note" class="note" role="status"></span>
+    </footer>
+
+    <script src="./episode.js"></script>
   </body>
 </html>
