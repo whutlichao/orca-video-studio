@@ -3,6 +3,7 @@
 // storage. At M0 the worker owns no Episode data: it keeps the status bar item current and
 // answers the console's liveness question.
 import type { OrcaWorkerApi } from 'orca/worker'
+import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
 
 /** The item the manifest contributes in `contributes.statusBarItems[0].id`. */
 const STATUS_BAR_ITEM = 'queue'
@@ -46,6 +47,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   void showIdleReading(orca)
 
   orca.panels.handle('status.get', async () => ({ activationCount: await activation }))
+  // Episodes are only ever reached through their descriptor (ADR-0003); these three are that door.
+  orca.panels.handle('descriptor.read', async ({ dir }) => readEpisode(dir))
+  orca.panels.handle('descriptor.write', async ({ dir, descriptor }) => writeEpisode(dir, descriptor))
+  orca.panels.handle('descriptor.migrate', async ({ dir }) => migrateEpisode(dir))
 }
 
 export function deactivate(): void {

@@ -1,0 +1,38 @@
+// Orca's generated typings (`.orca/types`) describe the plugin API and carry no Node types, and
+// this plugin ships no dependencies, so the Node members the worker and its tests call are
+// declared here: exactly what this folder uses, nothing more. Add a member when a call needs it;
+// adopting `@types/node` instead is a toolchain decision for its own ticket, not a per-ticket one.
+// The shapes follow Node's documentation and are deliberately partial.
+declare module 'node:fs' {
+  export type Stats = { size: number; mtimeMs: number; isFile(): boolean; isDirectory(): boolean }
+  /** Reads a whole file as UTF-8 text: a descriptor is text, so no byte form is declared. */
+  export function readFileSync(path: string | URL, encoding: 'utf8'): string
+  export function writeFileSync(path: string, text: string): void
+  export function copyFileSync(from: string, to: string): void
+  export function existsSync(path: string): boolean
+  export function readdirSync(path: string): string[]
+  export function statSync(path: string): Stats
+  export function realpathSync(path: string): string
+  export function mkdtempSync(prefix: string): string
+  export function symlinkSync(target: string, path: string): void
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
+}
+
+declare module 'node:path' {
+  export function join(...parts: string[]): string
+  export function resolve(...parts: string[]): string
+  export function dirname(path: string): string
+  export function basename(path: string, suffix?: string): string
+  export function isAbsolute(path: string): boolean
+  export const sep: string
+}
+
+declare module 'node:crypto' {
+  export function createHash(algorithm: string): {
+    update(data: string, encoding: 'utf8'): { digest(encoding: 'hex'): string }
+  }
+}
+
+declare module 'node:os' {
+  export function tmpdir(): string
+}
