@@ -1,6 +1,10 @@
+/* global orca */
 // The console at M0: five Tabs, each an empty state, over the Tab a person left open (Spec §4.10).
 // Nothing here reads an Episode or writes any file. The worker owns the remembered Tab and the
 // status bar item; this page only asks for the Tab, draws it, and tells the worker what was picked.
+// `orca` is the frame shell's global (types/orca-frame.d.ts), defined before this script runs.
+// The five names below are the same ones src/worker.ts validates: a frame cannot import the worker's
+// module, so the list appears on both sides of the bridge.
 const TABS = ['episodes', 'pipeline', 'queue', 'acceptance', 'settings']
 const FIRST_TAB = TABS[0]
 
@@ -18,6 +22,11 @@ function setWorker(state, text) {
 
 function setNote(text) {
   note.textContent = text
+}
+
+/** The worker cannot answer: say so once, in the one place the footer reads. */
+function markUnavailable(error) {
+  setWorker('down', `Worker unavailable · ${error.code ?? 'error'}`)
 }
 
 /** A Tab this build draws, whatever a stored name or a post says. */
@@ -70,7 +79,7 @@ async function refreshConsole() {
     setWorker('ready', `Worker ready · start ${status.activationCount}`)
     setNote('Checked just now')
   } catch (error) {
-    setWorker('down', `Worker unavailable · ${error.code ?? 'error'}`)
+    markUnavailable(error)
     setNote('')
   }
 }
@@ -91,9 +100,9 @@ orca.plugin.on('console.tab', (payload) => {
 selectTab(FIRST_TAB)
 orca.plugin.request('console.tab.get').then(
   (stored) => selectTab(stored.tab),
-  (error) => setWorker('down', `Worker unavailable · ${error.code ?? 'error'}`)
+  (error) => markUnavailable(error)
 )
 orca.plugin.request('status.get').then(
   (status) => setWorker('ready', `Worker ready · start ${status.activationCount}`),
-  (error) => setWorker('down', `Worker unavailable · ${error.code ?? 'error'}`)
+  (error) => markUnavailable(error)
 )

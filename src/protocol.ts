@@ -14,9 +14,9 @@ declare module 'orca' {
     'status.get': { output: { activationCount: number } }
 
     /**
-     * The Tab a person left the console on, read from storage on every open and refresh, so a file
-     * fresh worker or a reopened panel draws the same place. `episodes` answers when nothing is
-     * stored or the stored name is one this build does not draw.
+     * The Tab a person left the console on, read from storage on every open and refresh, so a fresh
+     * worker or a reopened panel draws the same place. `episodes` answers when nothing is stored or
+     * the stored name is one this build does not draw.
      */
     'console.tab.get': { output: { tab: ConsoleTab } }
 
