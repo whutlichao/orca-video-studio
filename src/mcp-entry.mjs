@@ -1,18 +1,42 @@
 // The plugin's MCP entry: Orca lists it under Settings -> MCP servers (From plugins) and starts
-// it as `node src/mcp-entry.mjs`, speaking JSON-RPC 2.0 over stdio, one message per line. At M0
-// it is a skeleton: it answers the handshake and offers no tools or resources. The tool table,
-// resources and the 4739 listener arrive with M3.
+// it as `node src/mcp-entry.mjs`, speaking JSON-RPC 2.0 over stdio, one message per line.
+// Normal mode: probes POST to the worker's 127.0.0.1:4739 /mcp endpoint (overridable via
+// ORCA_VIDEO_STUDIO_MCP_URL or ORCA_VIDEO_STUDIO_MCP_PORT) and forwards stdio <-> HTTP when
+// reachable.
+// Fallback mode (c): if unreachable, serves minimal initialize / ping / tools/list in-process
+// and explains on stderr that it is running in degraded mode.
 import { readFileSync } from 'node:fs'
+import http from 'node:http'
 import { createInterface } from 'node:readline'
 
 // Name and version come from the manifest, so the server cannot drift from the plugin it ships
 // in. This file's own URL, not the working directory, decides where the manifest is.
 const manifest = JSON.parse(readFileSync(new URL('../orca-plugin.json', import.meta.url), 'utf8'))
 
+const DEFAULT_PROTOCOL = 'http:'
+const DEFAULT_HOST = '127.0.0.1'
+const DEFAULT_PORT = 4739
+const DEFAULT_PATH = '/mcp'
 const PARSE_ERROR = -32700
 const METHOD_NOT_FOUND = -32601
 /** What the server answers when the client names no protocol version. */
 const FALLBACK_PROTOCOL_VERSION = '2025-06-18'
+const DEGRADED_MESSAGE = '运行在降级模式：MCP 由外部入口提供，worker 只做 UI 桥'
+const PROBE_TIMEOUT_MS = 1000
+const FORWARD_TIMEOUT_MS = 10000
+
+function resolveTargetUrl() {
+  const explicit = process.env.ORCA_VIDEO_STUDIO_MCP_URL
+  if (typeof explicit === 'string' && explicit.trim()) return new URL(explicit.trim())
+  const rawPort = process.env.ORCA_VIDEO_STUDIO_MCP_PORT
+  const parsedPort = rawPort ? Number.parseInt(rawPort, 10) : NaN
+  const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : DEFAULT_PORT
+  const url = new URL(`${DEFAULT_PROTOCOL}//${DEFAULT_HOST}:${port}`)
+  url.pathname = DEFAULT_PATH
+  return url
+}
+
+const targetUrl = resolveTargetUrl()
 
 function reply(message) {
   process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
@@ -23,16 +47,69 @@ function fail(id, code, message) {
   reply({ id, error: { code, message } })
 }
 
-createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
-  if (!line.trim()) return
+function postJson(url, body, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: url.hostname,
+        port: Number(url.port) || 80,
+        path: `${url.pathname}${url.search}`,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body, 'utf8')
+        },
+        timeout: timeoutMs
+      },
+      (res) => {
+        let data = ''
+        res.setEncoding('utf8')
+        res.on('data', (chunk) => {
+          data += chunk
+        })
+        res.on('end', () => resolve({ statusCode: res.statusCode ?? 0, body: data }))
+        res.on('error', reject)
+      }
+    )
+    req.on('timeout', () => {
+      req.destroy(new Error(`timeout after ${timeoutMs}ms`))
+    })
+    req.on('error', reject)
+    req.write(body)
+    req.end()
+  })
+}
 
-  let message
+let mode = null
+let degradedNoticeWritten = false
+
+function announceFallback() {
+  if (degradedNoticeWritten) return
+  degradedNoticeWritten = true
+  process.stderr.write(`${DEGRADED_MESSAGE}\n`)
+}
+
+async function detectMode() {
+  if (mode !== null) return mode
   try {
-    message = JSON.parse(line)
+    const probe = await postJson(
+      targetUrl,
+      JSON.stringify({ jsonrpc: '2.0', id: '__probe__', method: 'ping' }),
+      PROBE_TIMEOUT_MS
+    )
+    if (probe.statusCode >= 200 && probe.statusCode < 300) {
+      mode = 'forward'
+      return mode
+    }
   } catch {
-    fail(null, PARSE_ERROR, 'Parse error')
-    return
+    // Worker listener unreachable: fall through to degraded mode (c).
   }
+  mode = 'fallback'
+  announceFallback()
+  return mode
+}
+
+function handleFallback(message) {
   // Notifications carry no id and are answered with nothing.
   if (message.id === undefined) return
 
@@ -58,4 +135,46 @@ createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line)
     default:
       fail(message.id, METHOD_NOT_FOUND, `Method not found: ${message.method}`)
   }
+}
+
+async function handleLine(line) {
+  if (!line.trim()) return
+
+  let message
+  try {
+    message = JSON.parse(line)
+  } catch {
+    fail(null, PARSE_ERROR, 'Parse error')
+    return
+  }
+
+  if (typeof message !== 'object' || message === null || Array.isArray(message)) {
+    fail(null, PARSE_ERROR, 'Parse error')
+    return
+  }
+
+  const activeMode = await detectMode()
+  if (activeMode === 'forward') {
+    try {
+      const response = await postJson(targetUrl, JSON.stringify(message), FORWARD_TIMEOUT_MS)
+      // Notifications carry no id and receive no reply on stdio.
+      if (message.id === undefined) return
+      if (response.statusCode >= 200 && response.statusCode < 300 && response.body.trim()) {
+        process.stdout.write(`${response.body.trim()}\n`)
+        return
+      }
+      if (response.statusCode === 204) return
+    } catch {
+      // Worker dropped mid-session: degrade to minimal in-process mode (c).
+      mode = 'fallback'
+      announceFallback()
+    }
+  }
+
+  handleFallback(message)
+}
+
+let queue = Promise.resolve()
+createInterface({ input: process.stdin, crlfDelay: Infinity }).on('line', (line) => {
+  queue = queue.then(() => handleLine(line))
 })

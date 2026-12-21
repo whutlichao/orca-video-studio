@@ -710,3 +710,54 @@ body {
   border: 1px solid var(--orca-border);
   border-radius: var(--orca-radius);
 }
+
+/* The Settings Tab's MCP port-conflict banner (Spec §4.6.3). Only theme variables are used so
+   light, dark and 360px sidebars stay readable without fixed colours. */
+.panel[data-tab='settings'] {
+  align-items: stretch;
+}
+
+.settings-panel {
+  width: min(100%, 340px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-panel [hidden] {
+  display: none;
+}
+
+.settings-panel .empty {
+  margin: auto 0;
+}
+
+.mcp-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--orca-destructive);
+  border-left-width: 3px;
+  border-radius: var(--orca-radius);
+  background: var(--orca-card);
+  color: var(--orca-card-foreground);
+  font-size: 12px;
+  overflow-wrap: break-word;
+}
+
+.mcp-banner-title {
+  color: var(--orca-destructive);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.mcp-banner-detail,
+.mcp-banner-hint {
+  margin: 0;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: break-word;
+}

@@ -4,6 +4,7 @@ import type { AdoptAnswer, AdoptInput, ClaimArtifactsAnswer, ClaimArtifactsInput
 import type { AcceptanceAnswer, AcceptanceSignAnswer } from './acceptance.ts'
 import type { DescriptorMigrateAnswer, DescriptorReadAnswer, DescriptorWriteAnswer } from './descriptor.ts'
 import type { IndexCorrectAnswer, IndexKind, IndexListAnswer, IndexScanAnswer } from './index.ts'
+import type { McpServerStatus } from './mcp-server.ts'
 import type {
   PlanAnswer,
   PlanInput,
@@ -63,6 +64,12 @@ declare module 'orca' {
      * draw, so a stray caller cannot leave the console on a Tab it cannot reopen.
      */
     'console.tab.set': { input: { tab: ConsoleTab }; output: { tab: ConsoleTab } }
+
+    /**
+     * Current MCP listener status (Spec §4.6.3), including structured `port_conflict` details
+     * (`port`, `pid`, `command`, `hint`) when 127.0.0.1:4739 is already occupied.
+     */
+    'mcp.status': { input: Record<string, never>; output: McpServerStatus }
 
     /**
      * Reads an Episode through its descriptor (ADR-0003, Spec §4.1). Says which file answered, so
@@ -367,5 +374,8 @@ declare module 'orca' {
      * already gone. Progress is deliberately not posted here.
      */
     'queue.changed': QueueAnswer
+
+    /** Pushed when the MCP server hits a port conflict or listener error (Spec §4.6.3). */
+    'mcp.status': McpServerStatus
   }
 }

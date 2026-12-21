@@ -1,16 +1,20 @@
-// The MCP entry is a skeleton: it answers the handshake and offers no tools yet. Orca starts
-// it as `node src/mcp-entry.mjs` and speaks JSON-RPC 2.0 over stdio, one message per line.
+// Tests for the MCP stdio entry: forwards stdio <-> HTTP when the worker listener responds,
+// and falls back to degraded mode (c) with a clear stderr message when unreachable.
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const entry = fileURLToPath(new URL('./mcp-entry.mjs', import.meta.url))
 
-/** Starts the entry, writes every message, ends stdin, and answers with the parsed replies. */
-function converse(messages, timeoutMs = 10_000) {
+/** Starts the entry, writes every message, ends stdin, and returns parsed replies + stderr. */
+function converse(messages, env = {}, timeoutMs = 10_000) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [entry], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(process.execPath, [entry], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...process.env, ...env }
+    })
     let stdout = ''
     let stderr = ''
     const timer = setTimeout(() => {
@@ -28,36 +32,87 @@ function converse(messages, timeoutMs = 10_000) {
       try {
         assert.equal(code, 0, stderr)
         const lines = stdout.split('\n').filter((line) => line.trim())
-        resolve(lines.map((line) => JSON.parse(line)))
+        resolve({ replies: lines.map((line) => JSON.parse(line)), stderr })
       } catch (error) {
         reject(error)
       }
     })
 
-    for (const message of messages) child.stdin.write(`${JSON.stringify(message)}\n`)
+    for (const message of messages) {
+      child.stdin.write(typeof message === 'string' ? `${message}\n` : `${JSON.stringify(message)}\n`)
+    }
     child.stdin.end()
   })
 }
 
-test('answers the handshake and offers an empty tool list', async () => {
-  const answers = await converse([
-    {
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'initialize',
-      params: {
-        protocolVersion: '2025-06-18',
-        capabilities: {},
-        clientInfo: { name: 'skeleton-test', version: '0.0.0' }
+function startStubWorker() {
+  const seenMethods = []
+  const server = createServer((req, res) => {
+    if (req.url !== '/mcp' || req.method !== 'POST') {
+      res.writeHead(404)
+      res.end()
+      return
+    }
+    let body = ''
+    req.setEncoding('utf8')
+    req.on('data', (chunk) => {
+      body += chunk
+    })
+    req.on('end', () => {
+      const msg = JSON.parse(body)
+      seenMethods.push(msg.method)
+      if (msg.id === undefined) {
+        res.writeHead(204)
+        res.end()
+        return
       }
-    },
-    { jsonrpc: '2.0', method: 'notifications/initialized' },
-    { jsonrpc: '2.0', id: 2, method: 'tools/list' }
-  ])
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      if (msg.method === 'ping') {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} }))
+        return
+      }
+      if (msg.method === 'tools/list') {
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { tools: [{ name: 'forwarded.marker' }] } }))
+        return
+      }
+      res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'Method not found' } }))
+    })
+  })
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address()
+      resolve({
+        port: addr.port,
+        seenMethods,
+        close: () => new Promise((done) => server.close(() => done()))
+      })
+    })
+  })
+}
+
+test('answers the handshake and offers an empty tool list in degraded fallback mode', async () => {
+  const { replies, stderr } = await converse(
+    [
+      {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'skeleton-test', version: '0.0.0' }
+        }
+      },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list' }
+    ],
+    { ORCA_VIDEO_STUDIO_MCP_PORT: '1' }
+  )
 
   // The notification is answered with nothing, so the id'd requests answer in order.
-  assert.equal(answers.length, 2)
-  const [initialized, tools] = answers
+  assert.equal(replies.length, 2)
+  const [initialized, tools] = replies
   assert.equal(initialized.jsonrpc, '2.0')
   assert.equal(initialized.id, 1)
   assert.equal(initialized.result.protocolVersion, '2025-06-18')
@@ -65,15 +120,55 @@ test('answers the handshake and offers an empty tool list', async () => {
   assert.match(initialized.result.serverInfo.version, /^\d+\.\d+\.\d+$/)
   assert.deepEqual(initialized.result.capabilities, { tools: {} })
   assert.deepEqual(tools, { jsonrpc: '2.0', id: 2, result: { tools: [] } })
+  assert.match(stderr, /运行在降级模式/)
 })
 
 test('answers ping, as an MCP client may ask at any time', async () => {
-  const [answer] = await converse([{ jsonrpc: '2.0', id: 4, method: 'ping' }])
-  assert.deepEqual(answer, { jsonrpc: '2.0', id: 4, result: {} })
+  const { replies, stderr } = await converse(
+    [{ jsonrpc: '2.0', id: 4, method: 'ping' }],
+    { ORCA_VIDEO_STUDIO_MCP_PORT: '1' }
+  )
+  assert.deepEqual(replies, [{ jsonrpc: '2.0', id: 4, result: {} }])
+  assert.match(stderr, /运行在降级模式/)
 })
 
-test('calls no tool by name: the tool table arrives with M3', async () => {
-  const [answer] = await converse([{ jsonrpc: '2.0', id: 3, method: 'video.episode.list' }])
-  assert.equal(answer.id, 3)
-  assert.equal(answer.error.code, -32601)
+test('calls no tool by name: the tool table arrives with M3-2', async () => {
+  const { replies } = await converse(
+    [{ jsonrpc: '2.0', id: 3, method: 'video.episode.list' }],
+    { ORCA_VIDEO_STUDIO_MCP_PORT: '1' }
+  )
+  assert.equal(replies[0].id, 3)
+  assert.equal(replies[0].error.code, -32601)
+})
+
+test('returns -32700 parse error for malformed JSON', async () => {
+  const { replies } = await converse(['{not-json'], { ORCA_VIDEO_STUDIO_MCP_PORT: '1' })
+  assert.equal(replies.length, 1)
+  assert.equal(replies[0].error.code, -32700)
+})
+
+test('forwards stdio JSON-RPC to the worker HTTP endpoint when reachable without degraded warning', async () => {
+  const worker = await startStubWorker()
+  try {
+    const { replies, stderr } = await converse(
+      [
+        { jsonrpc: '2.0', id: 10, method: 'ping' },
+        { jsonrpc: '2.0', method: 'notifications/initialized' },
+        { jsonrpc: '2.0', id: 11, method: 'tools/list' }
+      ],
+      { ORCA_VIDEO_STUDIO_MCP_PORT: String(worker.port) }
+    )
+
+    assert.equal(replies.length, 2)
+    assert.deepEqual(replies[0], { jsonrpc: '2.0', id: 10, result: {} })
+    assert.deepEqual(replies[1], {
+      jsonrpc: '2.0',
+      id: 11,
+      result: { tools: [{ name: 'forwarded.marker' }] }
+    })
+    assert.doesNotMatch(stderr, /运行在降级模式/)
+    assert.deepEqual(worker.seenMethods, ['ping', 'ping', 'notifications/initialized', 'tools/list'])
+  } finally {
+    await worker.close()
+  }
 })
