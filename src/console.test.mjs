@@ -367,6 +367,8 @@ test('keeps the five Tabs and their copy readable at 360px, in either theme', ()
   assert.doesNotMatch(css, /text-overflow|line-clamp|writing-mode|vertical-rl|vertical-lr/)
   // A hidden panel is gone, even though panel layout sets display.
   assert.match(css, /\.panel\[hidden\]\s*{[^}]*display:\s*none/)
+  // The Queue Tab swaps an empty state for a live one; both set display, so hidden must still win.
+  assert.match(css, /\.queue-panel \[hidden\]\s*{[^}]*display:\s*none/)
   // Light and dark both come from Orca's own variables, never from a fixed colour (T10).
   assert.match(css, /var\(--orca-background\)/)
   assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(/)

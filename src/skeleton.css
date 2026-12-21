@@ -134,6 +134,12 @@ body {
   display: none;
 }
 
+/* Same reason inside the Queue Tab: `.empty` and `.queue` set their own display, so the hidden
+   attribute has to outrank them or an empty state draws under a non-empty queue. */
+.queue-panel [hidden] {
+  display: none;
+}
+
 .panel:focus-visible {
   outline: 2px solid var(--orca-ring);
   outline-offset: 2px;
@@ -210,6 +216,10 @@ body {
 /* The Queue Tab (Spec §4.10): two Port slots, the reading the status bar carries, and one row per
    Job. The column is capped like the empty state, so a 360px sidebar never has to scroll sideways;
    a long list scrolls inside the panel instead of pushing the Tabs off the page. */
+.panel[data-tab='queue'] {
+  align-items: stretch;
+}
+
 .queue-panel {
   width: min(100%, 340px);
   max-height: 100%;
@@ -219,6 +229,12 @@ body {
   gap: 8px;
   min-width: 0;
   overflow-y: auto;
+}
+
+/* The empty state keeps the vertical centring of the other Tabs; once a Job exists the live queue
+   starts under the tabs, where a list belongs. */
+.queue-panel .empty {
+  margin: auto 0;
 }
 
 .queue {
