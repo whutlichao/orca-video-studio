@@ -6,6 +6,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { migrateEpisode, readEpisode, writeEpisode } from './descriptor.ts'
 import { correctIndex, listIndex, scanIndex } from './index.ts'
 import type { ConsoleTab } from './protocol.ts'
+import { stageFinish, stagePlan, stageRecover, stageRun, stageStatus } from './stages.ts'
 
 /** The item the manifest contributes in `contributes.statusBarItems[0].id`. */
 const STATUS_BAR_ITEM = 'queue'
@@ -104,6 +105,19 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('index.scan', async ({ root }) => scanIndex(orca.storage, root))
   orca.panels.handle('index.list', async () => listIndex(orca.storage))
   orca.panels.handle('index.correct', async ({ slug, kind }) => correctIndex(orca.storage, slug, kind))
+  // The Stage table (Spec §4.2). Reading it and planning cost no write; the two that write are the
+  // run and its answer, so the Pipeline Tab can ask for status on every open without side effects.
+  orca.panels.handle('stage.status', async ({ dir }) => stageStatus(dir))
+  orca.panels.handle('stage.plan', async ({ dir, stage, force }) => stagePlan(dir, { stage, force }))
+  orca.panels.handle('stage.run', async ({ dir, stage, force, runnerId }) =>
+    stageRun(dir, { stage, force, runnerId })
+  )
+  orca.panels.handle('stage.finish', async ({ dir, stage, stageRunId, result }) =>
+    stageFinish(dir, { stage, stageRunId, result })
+  )
+  orca.panels.handle('stage.recover', async ({ dir, stage, runnerRecovers }) =>
+    stageRecover(dir, { stage, runnerRecovers })
+  )
 }
 
 export function deactivate(): void {
