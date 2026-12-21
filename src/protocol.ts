@@ -1,5 +1,6 @@
 // The console <-> worker contract, declared once: src/worker.ts answers it and src/console.js
 // asks for it. Names not declared here carry JSON instead of a typed shape.
+import type { AdoptAnswer, AdoptInput, ClaimArtifactsAnswer, ClaimArtifactsInput } from './adopt.ts'
 import type { DescriptorMigrateAnswer, DescriptorReadAnswer, DescriptorWriteAnswer } from './descriptor.ts'
 import type { IndexCorrectAnswer, IndexKind, IndexListAnswer, IndexScanAnswer } from './index.ts'
 import type {
@@ -126,6 +127,29 @@ declare module 'orca' {
       input: { dir: string; stage: StageName; runnerRecovers: boolean }
       output: StageRecoverAnswer
     }
+
+    /**
+     * Adopts one Episode that predates this plugin (Spec §4.8.2, ADR-0011): writes the canonical
+     * descriptor with all nine Stages `pending` and one empty Stage Run folder per Stage, or answers
+     * `already-adopted` without writing a byte. One Episode per call, explicitly named: there is no
+     * batch form and no first-run form, because the index's first look at `projects/` is a read.
+     *
+     * Anything already on disk is copied to `<name>.bak-<ISO8601>` first — a retired
+     * `.chaoai.json` is migrated by the descriptor's own door, which leaves that copy — and
+     * `deliveries/vN/` is never written.
+     */
+    'episode.adopt': { input: AdoptInput; output: AdoptAnswer }
+
+    /**
+     * 「按既有产物认账」(Spec §4.8.2): a separate act from adoption, and a Dry Run unless a caller
+     * says otherwise (ADR-0009). It answers with one entry per Stage a Gate can judge today — which
+     * Gate, on which existing artifact — and with the reason each remaining Stage stays `pending`.
+     *
+     * Only `dryRun: false` writes, and only into the descriptor: one `succeeded` row per claim,
+     * carrying the fingerprint the Stage machine computes, so the claim is not `stale` on the next
+     * read. `deliveries/vN/` is read for hashes and never rewritten.
+     */
+    'episode.claimArtifacts': { input: ClaimArtifactsInput; output: ClaimArtifactsAnswer }
   }
 
   /** What the worker pushes to open consoles; the status bar item's command is the only sender. */

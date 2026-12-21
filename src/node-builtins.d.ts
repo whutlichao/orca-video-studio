@@ -13,6 +13,11 @@ declare module 'node:fs' {
   }
   /** Reads a whole file as UTF-8 text: a descriptor is text, so no byte form is declared. */
   export function readFileSync(path: string | URL, encoding: 'utf8'): string
+  /**
+   * Reads a whole file as bytes. A Delivery holds mp4 and png, and 认账 writes the sha256 of what is
+   * there: decoding those bytes as text would hash a lossy reading instead of the file.
+   */
+  export function readFileSync(path: string | URL): Uint8Array
   export function writeFileSync(path: string, text: string): void
   export function copyFileSync(from: string, to: string): void
   export function existsSync(path: string): boolean
@@ -52,6 +57,7 @@ declare module 'node:path' {
 declare module 'node:crypto' {
   export function createHash(algorithm: string): {
     update(data: string, encoding: 'utf8'): { digest(encoding: 'hex'): string }
+    update(data: Uint8Array): { digest(encoding: 'hex'): string }
   }
 }
 
