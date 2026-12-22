@@ -44,6 +44,22 @@ const acceptanceDesk = document.getElementById('acceptance-desk')
 // reached Acceptance yet — how many of the Preset's red lines a person has relaxed.
 const acceptanceRelaxed = document.getElementById('acceptance-relaxed')
 
+// The Settings Tab's projects root (Spec §4.8.2): the folder a person points the plugin at, the
+// two actions that read and keep it, and the three lines that say which answer is in force.
+const projectsRootInput = document.getElementById('projects-root-input')
+const projectsRootSave = document.getElementById('projects-root-save')
+const projectsRootScan = document.getElementById('projects-root-scan')
+const projectsRootSource = document.getElementById('projects-root-source')
+const projectsRootScanNote = document.getElementById('projects-root-scan-note')
+const projectsRootNote = document.getElementById('projects-root-note')
+
+// The Episodes Tab's read-only list (Spec §4.8.2): the empty state stays until a scan answers.
+const episodesEmpty = document.getElementById('episodes-empty')
+const episodesLive = document.getElementById('episodes-live')
+const episodesRoot = document.getElementById('episodes-root')
+const episodesList = document.getElementById('episodes-list')
+const episodesNote = document.getElementById('episodes-note')
+
 // The Settings Tab's red-line area (Spec §4.7.1, T6): the two fixed layers, the Preset's rules and
 // their switches, the audit of observed tool calls, and the boundary sentence.
 const redlineBoundary = document.getElementById('redline-boundary')
@@ -530,6 +546,131 @@ function ruleRow(rule) {
   return row
 }
 
+/** What the worker last said about the projects root. The page never invents one. */
+let projectsRootState = { saved: null, effective: null, source: 'unset' }
+
+/** Which answer is in force, in the three cases a person has to be able to tell apart. */
+function projectsRootReading(answer) {
+  if (answer?.source === 'settings' && answer.effective) return `Configured · ${answer.effective}`
+  if (answer?.source === 'environment' && answer.effective) return `Environment · ${answer.effective}`
+  return 'Nothing configured · save a projects folder, or set ORCA_VIDEO_STUDIO_ROOT'
+}
+
+/** Draws the saved path, the line that says where it came from, and whether Scan can run. */
+function renderProjectsRoot(answer) {
+  projectsRootState = {
+    saved: answer?.saved ?? null,
+    effective: answer?.effective ?? null,
+    source: answer?.source ?? 'unset'
+  }
+  // Never clobber what a person is typing: the field keeps focus until they press Save.
+  if (document.activeElement !== projectsRootInput) {
+    projectsRootInput.value = projectsRootState.saved ?? ''
+  }
+  projectsRootSource.textContent = projectsRootReading(projectsRootState)
+  projectsRootScan.disabled = projectsRootState.effective === null
+}
+
+/** The four confidence tiers one scan counted, in the order the index ranks them. */
+function confidenceText(counts) {
+  const declared = counts?.declared ?? 0
+  const alias = counts?.alias ?? 0
+  const guessed = counts?.guessed ?? 0
+  const unrecognized = counts?.unrecognized ?? 0
+  return `${declared} declared · ${alias} alias · ${guessed} guessed · ${unrecognized} unrecognized`
+}
+
+/** One folder the index classified: its slug, what it is, and how sure the reading is. */
+function episodeRow(entry) {
+  const row = document.createElement('li')
+  row.className = 'episode'
+  row.dataset.slug = entry.slug
+  row.dataset.kind = entry.kind
+  row.dataset.confidence = entry.confidence
+  row.textContent = `${entry.slug} · ${entry.kind} · ${entry.confidence}`
+  return row
+}
+
+/**
+ * Draws the Episodes Tab from one index. `null` is "this start has not scanned yet", which is not
+ * the same fact as "the folder holds no Episode", so the M0 empty state stays in that case.
+ */
+function renderEpisodes(index) {
+  if (index === null || index === undefined) {
+    episodesLive.hidden = true
+    episodesEmpty.hidden = false
+    episodesNote.textContent = 'No scan yet: save a projects folder in Settings, then press Scan (read-only).'
+    return
+  }
+  const entries = Array.isArray(index.entries) ? index.entries : []
+  episodesLive.hidden = false
+  episodesEmpty.hidden = true
+  const counts = index.counts ?? {}
+  episodesRoot.textContent = `${index.root} · ${counts.episode ?? 0} Episode · ${counts.template ?? 0} template · ${counts.shared ?? 0} shared`
+  episodesList.replaceChildren(...entries.map(episodeRow))
+  episodesNote.textContent = entries.length === 0
+    ? 'The scan read this folder and found no Episode folder in it.'
+    : 'Read-only scan: nothing was written into the folder.'
+}
+
+async function refreshProjectsRoot() {
+  try {
+    renderProjectsRoot(await orca.plugin.request('settings.projectsRoot.get'))
+  } catch (error) {
+    projectsRootSource.textContent = `Projects root unavailable · ${error.code ?? 'error'}`
+  }
+}
+
+async function saveProjectsRoot() {
+  const path = String(projectsRootInput.value ?? '').trim()
+  projectsRootNote.textContent = 'Saving…'
+  try {
+    renderProjectsRoot(await orca.plugin.request('settings.projectsRoot.set', { path }))
+    projectsRootNote.textContent =
+      projectsRootState.effective === null
+        ? 'Saved · nothing is configured now'
+        : `Saved · ${projectsRootState.effective}`
+  } catch (error) {
+    projectsRootNote.textContent = `Could not save · ${error.code ?? 'error'}`
+  }
+}
+
+/**
+ * The one press that reads a folder (Spec §4.8.2 / ADR-0011): no Save, no write into the folder,
+ * and the Episodes Tab redraws from the answer instead of asking the worker a second time.
+ */
+async function scanProjectsRoot() {
+  if (projectsRootState.effective === null) {
+    projectsRootNote.textContent = 'Cannot scan · index-root-missing · save a projects folder first'
+    return
+  }
+  projectsRootNote.textContent = 'Scanning…'
+  let answer
+  try {
+    answer = await orca.plugin.request('index.scan', { root: projectsRootState.effective })
+  } catch (error) {
+    projectsRootNote.textContent = `Scan failed · ${error.code ?? 'error'}`
+    return
+  }
+  if (!answer || answer.ok !== true) {
+    projectsRootNote.textContent = `Scan refused · ${answer?.error?.code ?? 'error'}`
+    return
+  }
+  renderEpisodes(answer.index)
+  projectsRootScanNote.textContent = `Scanned ${answer.index.root} · ${confidenceText(answer.index.counts)}`
+  projectsRootNote.textContent = 'Read-only scan done · the folder was not written to'
+}
+
+async function refreshEpisodes() {
+  try {
+    const answer = await orca.plugin.request('index.list')
+    if (answer && answer.ok === true) renderEpisodes(answer.index)
+    else episodesNote.textContent = `Index unavailable · ${answer?.error?.code ?? 'error'}`
+  } catch (error) {
+    episodesNote.textContent = `Index unavailable · ${error.code ?? 'error'}`
+  }
+}
+
 /** Draws the Settings Tab's red-line area from one `hooks.redlines` answer. */
 function renderRedLines(answer) {
   const hard = Array.isArray(answer?.hard) ? answer.hard : []
@@ -678,6 +819,8 @@ async function refreshConsole() {
     await refreshAcceptance()
     await refreshMcpStatus()
     await refreshRedLines()
+    await refreshProjectsRoot()
+    await refreshEpisodes()
     setNote('Checked just now')
   } catch (error) {
     markUnavailable(error)
@@ -692,12 +835,15 @@ for (const button of tabs) {
 refresh.addEventListener('click', () => void refreshConsole())
 acceptanceRerun.addEventListener('click', () => void rerunGates())
 acceptanceDesk.addEventListener('click', () => void openReviewDesk())
+projectsRootSave.addEventListener('click', () => void saveProjectsRoot())
+projectsRootScan.addEventListener('click', () => void scanProjectsRoot())
 
 // The status bar item's command stores Queue and posts it, so an open console follows the press —
 // and reads the queue again, because the press may be exactly what a person wants to see.
 orca.plugin.on('console.tab', (payload) => {
   if (!payload || typeof payload.tab !== 'string') return
   selectTab(payload.tab, { focus: payload.focus !== false })
+  if (payload.tab === 'episodes') void refreshEpisodes()
   if (payload.tab === 'queue') void refreshQueue()
   if (payload.tab === 'acceptance') void refreshAcceptance()
   if (payload.tab === 'acceptance' || payload.tab === 'settings') void refreshRedLines()
@@ -713,17 +859,6 @@ orca.plugin.on('mcp.status', (payload) => {
   renderMcpStatus(payload)
 })
 
-// Draw the first Tab before the worker answers, then move to the one it remembered.
+// Draw the first Tab before the worker answers, then read everything the Tabs need in one pass.
 selectTab(FIRST_TAB)
-orca.plugin.request('console.tab.get').then(
-  (stored) => selectTab(stored.tab),
-  (error) => markUnavailable(error)
-)
-orca.plugin.request('status.get').then(
-  (status) => setWorker('ready', `Worker ready · start ${status.activationCount}`),
-  (error) => markUnavailable(error)
-)
-void refreshQueue()
-void refreshAcceptance()
-void refreshMcpStatus()
-void refreshRedLines()
+void refreshConsole()

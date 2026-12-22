@@ -1,0 +1,80 @@
+{
+  "preset": { "id": "chaoai-v3", "version": "1.0.0" },
+  "gates": [
+    {
+      "id": "A1",
+      "title": "真实录屏与素材规格核验",
+      "severity": "gate",
+      "evidence": ["assets/manifest.json", "assets/rec.mp4"],
+      "checks": [
+        { "metric": "dynamicRatio", "label": "Dynamic recording screen-time ratio", "unit": "ratio", "compare": "min", "threshold": 0.55, "tolerance": 0 },
+        { "metric": "assetErrors", "label": "Assets that are missing or off-spec", "unit": "count", "compare": "max", "threshold": 0, "tolerance": 0 }
+      ]
+    },
+    {
+      "id": "A2",
+      "title": "3D IP 全程在线、1:1正圆、全屏左卡指向与F型零碰撞核验",
+      "severity": "gate",
+      "evidence": ["deliveries/render-v3-telemetry.json", "deliveries/final-v3.mp4"],
+      "checks": [
+        { "metric": "onlineRate", "label": "IP online rate", "unit": "ratio", "compare": "min", "threshold": 1, "tolerance": 0 },
+        { "metric": "bannedStates", "label": "Frames in a banned IP state", "unit": "count", "compare": "max", "threshold": 0, "tolerance": 0 },
+        { "metric": "fPatternErrors", "label": "F-pattern zone violations", "unit": "count", "compare": "max", "threshold": 0, "tolerance": 0 },
+        { "metric": "collisions", "label": "Bounding-box collisions", "unit": "count", "compare": "max", "threshold": 0, "tolerance": 0 },
+        { "metric": "ipSpatialStd", "label": "IP window spatial deviation", "unit": "count", "compare": "min", "threshold": 8, "tolerance": 0 },
+        { "metric": "ipMotion", "label": "IP window frame-to-frame motion", "unit": "count", "compare": "min", "threshold": 0.12, "tolerance": 0 }
+      ]
+    },
+    {
+      "id": "A3",
+      "title": "10fps 全片零废帧与运镜活跃度扫描",
+      "severity": "gate",
+      "evidence": ["deliveries/final-v3.mp4"],
+      "checks": [
+        { "metric": "blackFrames", "label": "Black frames", "unit": "count", "compare": "max", "threshold": 0, "tolerance": 0 },
+        { "metric": "whiteFrames", "label": "Blank white frames", "unit": "count", "compare": "max", "threshold": 0, "tolerance": 0 },
+        { "metric": "maxStaticSeconds", "label": "Longest static stretch", "unit": "s", "compare": "max", "threshold": 1.5, "tolerance": 0 }
+      ]
+    },
+    {
+      "id": "A4",
+      "title": "荧光笔与口播词级时间戳同步核验",
+      "severity": "gate",
+      "evidence": ["deliveries/render-v3-telemetry.json", "assets/ip/word_timestamps.json"],
+      "checks": [
+        { "metric": "maxSyncErrorMs", "label": "Worst highlighter sync error", "unit": "ms", "compare": "max", "threshold": 80, "tolerance": 0 }
+      ]
+    },
+    {
+      "id": "A5",
+      "title": "拟音毫秒级卡点与零 BGM 母带声学核验",
+      "severity": "gate",
+      "evidence": ["deliveries/mix-sync-report.json", "deliveries/render-sfx-events.json", "deliveries/final-v3.mp4"],
+      "checks": [
+        { "metric": "mappedRatio", "label": "SFX events mapped to the timeline", "unit": "ratio", "compare": "min", "threshold": 1, "tolerance": 0 },
+        { "metric": "peakErrorMs", "label": "Worst SFX peak alignment error", "unit": "ms", "compare": "max", "threshold": 10, "tolerance": 0 },
+        { "metric": "loudnessLufs", "label": "Integrated loudness floor (centre -14.5 LUFS, band 0.55)", "unit": "LUFS", "compare": "min", "threshold": -15.05, "tolerance": 0 },
+        { "metric": "loudnessLufs", "label": "Integrated loudness ceiling (centre -14.5 LUFS, band 0.55)", "unit": "LUFS", "compare": "max", "threshold": -13.95, "tolerance": 0 },
+        { "metric": "truePeakDbtp", "label": "True peak", "unit": "dBTP", "compare": "max", "threshold": -1.45, "tolerance": 0 },
+        { "metric": "syntheticBgm", "label": "Synthetic BGM tracks", "unit": "count", "compare": "max", "threshold": 0, "tolerance": 0 },
+        { "metric": "mixEburPass", "label": "Mix WAV loudness report", "unit": "count", "compare": "exact", "threshold": 1, "tolerance": 0 }
+      ]
+    },
+    {
+      "id": "A6",
+      "title": "品牌一致性、禁用旧道具 Lint 与 Colab 零空挂核验",
+      "severity": "gate",
+      "evidence": ["assets/brand-theme.v3.json", "assets/manifest.json"],
+      "checks": [
+        { "metric": "bannedHits", "label": "Banned legacy props in the project", "unit": "count", "compare": "max", "threshold": 0, "tolerance": 0 },
+        { "metric": "titleLength", "label": "Title length", "unit": "chars", "compare": "max", "threshold": 30, "tolerance": 0 },
+        { "metric": "themeReferenced", "label": "Project uses the Preset theme", "unit": "count", "compare": "exact", "threshold": 1, "tolerance": 0 }
+      ]
+    }
+  ],
+  "review": [
+    { "id": "H1", "label": "文案：观点深度与真机说服力" },
+    { "id": "H2", "label": "脚本：四要素分镜意图与补录配合" },
+    { "id": "H3", "label": "成片：品牌辨识度与视听爽感" }
+  ]
+}
