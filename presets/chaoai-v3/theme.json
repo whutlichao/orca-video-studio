@@ -1,0 +1,22 @@
+{
+  "id": "chaoai-v3",
+  "canvas": { "width": 1920, "height": 1080, "background": "#151311", "surface": "#211c18" },
+  "palette": { "ink": "#f6efe4", "muted": "#a79a8c", "accent": "#e8a33d", "danger": "#d8563f" },
+  "typography": {
+    "fontStack": ["PingFang SC", "Noto Sans SC", "Source Han Sans SC", "sans-serif"],
+    "titlePx": 88,
+    "bodyPx": 46,
+    "captionPx": 32
+  },
+  "radii": { "card": 24, "pill": 999 },
+  "subtitle": {
+    "fontStack": ["PingFang SC", "Noto Sans SC", "sans-serif"],
+    "sizePx": 42,
+    "lineHeight": 1.35,
+    "maxCharsPerLine": 18,
+    "color": "#f6efe4",
+    "strokePx": 0,
+    "background": "#00000000"
+  },
+  "motion": { "enterMs": 320, "exitMs": 240, "ease": "cubic-bezier(0.22, 1, 0.36, 1)" }
+}

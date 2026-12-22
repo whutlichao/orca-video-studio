@@ -4,9 +4,9 @@
 Spec §4.4 的包结构承载它，并**可以单独发布**：一个 Preset 有它自己的版本号、自己的兼容区间、
 自己的发布节奏，不必跟着插件版本走。
 
-> **当前状态**：本目录本次只交付这份发布说明。`preset.json`、`theme.json`、`templates/`、
-> `gates/` 的数据文件随 Preset 落地票一起进仓，此处不预置空壳或占位内容 —— 一个空的
-> `preset.json` 会让 `video.preset.validate` 报 `invalid-preset`，比没有更糟。
+> **当前状态**：本目录已随「Preset 落地」票进仓 `preset.json`、`theme.json`、`templates/` 与
+> `gates/`；它们都是数据，能被 `video.preset.validate` 与 Acceptance 直接读通，不含任何二进制
+> 或可执行脚本。字段表与校验规则仍以插件加载期的实际校验为准。
 
 ## 它只含数据
 

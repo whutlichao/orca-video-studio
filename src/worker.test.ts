@@ -6,12 +6,15 @@
 // the Settings and Acceptance Tabs read the answer the worker gives. The branch readings H4 needs
 // are taken from a real git repository, because that is the reading `workspace.created` caches.
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import type { JsonValue } from 'orca/host'
 import { assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { parseGatesFile } from './acceptance.ts'
 import * as main from './worker'
 
 // Every activation starts an MCP server, and this file mounts the worker a dozen times in one
@@ -136,6 +139,37 @@ function writeEpisode(dir: string): void {
   writeFileSync(join(dir, 'script.md'), '# 口播稿\n')
   writeFileSync(join(dir, 'shots.json'), '{ "shots": [] }\n')
 }
+
+/**
+ * Every file under `root`, as its relative path, its sha256 and its mtime. A scan that promises to
+ * write nothing has to leave both of the last two alone, so both are in the reading.
+ */
+function fingerprint(root: string): Record<string, string> {
+  const found: Record<string, string> = {}
+  const walk = (dir: string, prefix: string): void => {
+    for (const name of readdirSync(dir).sort()) {
+      const path = join(dir, name)
+      const stat = statSync(path)
+      const key = prefix === '' ? name : `${prefix}/${name}`
+      if (stat.isDirectory()) {
+        found[`${key}/`] = 'directory'
+        walk(path, key)
+        continue
+      }
+      found[key] = `${createHash('sha256').update(readFileSync(path)).digest('hex')}:${stat.mtimeMs}`
+    }
+  }
+  walk(root, '')
+  return found
+}
+
+/** Every file under `root`, as paths relative to it, in byte order: the folder keys are `dir/`. */
+function filesUnder(root: string): string[] {
+  return Object.keys(fingerprint(root)).filter((key) => !key.endsWith('/'))
+}
+
+/** The Preset this build ships, read from the folder a person would point `video.preset.validate` at. */
+const BUNDLED_PRESET_DIR = fileURLToPath(new URL('../presets/chaoai-v3', import.meta.url))
 
 test('activate() answers the status bar with a legal idle reading', async () => {
   const worker = await mountWorker(main)
@@ -335,7 +369,7 @@ function repositoryWithUpstream(): { base: string; root: string } {
   return { base, root }
 }
 
-test('hooks.redlines answers H1–H4 and S1–S3 as locked, with the boundary sentence and no Preset yet', async () => {
+test('hooks.redlines answers H1–H4 and S1–S3 as locked, with the boundary sentence and the bundled Preset', async () => {
   const worker = await mountWorker(main)
   const answer = await worker.request('hooks.redlines')
 
@@ -353,7 +387,20 @@ test('hooks.redlines answers H1–H4 and S1–S3 as locked, with the boundary se
     assert.equal(rule.enabled, true, `${rule.id} is always enforced`)
     assert.equal(rule.relaxed, false, `${rule.id} is never relaxed`)
   }
-  assert.deepEqual(answer.preset, [], 'no Preset has declared rules yet')
+  // The Preset this build ships declares its rules as data, and they are what the Tab draws on a
+  // fresh start: a stored table (a person's own Preset) is what wins once there is one.
+  const bundled = JSON.parse(readFileSync(join(BUNDLED_PRESET_DIR, 'preset.json'), 'utf8')) as {
+    redLines: Array<{ id: string }>
+  }
+  assert.deepEqual(
+    answer.preset.map((rule) => rule.id),
+    bundled.redLines.map((rule) => rule.id),
+    'the Settings Tab draws the bundled Preset red lines'
+  )
+  for (const rule of answer.preset) {
+    assert.equal(rule.closable, true, `${rule.id} has a switch because the Preset owns it`)
+    assert.equal(rule.enabled, true, `${rule.id} starts enforced`)
+  }
   assert.deepEqual(answer.relaxed, [])
   assert.equal(answer.relaxedCount, 0)
   // Spec §4.7.2's two sentences reach the Settings Tab through the worker, not from the page.
@@ -364,13 +411,18 @@ test('hooks.redlines answers H1–H4 and S1–S3 as locked, with the boundary se
 
 test('a Preset rule may not take H1–H4, and the door that loads it refuses the whole Preset', async () => {
   const worker = await mountWorker(main)
+  const before = (await worker.request('hooks.redlines')).preset.map((rule) => rule.id)
 
   await assert.rejects(
     () => worker.request('hooks.preset.load', { redLines: [{ id: 'h2', match: 'rm', message: 'no' }] }),
     (error: unknown) => (error as { code?: string }).code === 'invalid_params'
   )
   // Nothing was loaded: a refused Preset does not leave half a table behind.
-  assert.deepEqual((await worker.request('hooks.redlines')).preset, [])
+  assert.deepEqual(
+    (await worker.request('hooks.redlines')).preset.map((rule) => rule.id),
+    before,
+    'a refused load leaves the table exactly as it was'
+  )
 
   const loaded = await worker.request('hooks.preset.load', {
     redLines: [{ id: 'no-db-drop', match: '/drop\\s+table/i', message: 'no drop table' }]
@@ -659,5 +711,207 @@ test('POST /mcp reads the index a scan wrote through this worker, not a store of
   } finally {
     await worker.deactivate()
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+// Spec §4.8.2 and the Settings Tab: the projects root a person configures is the one the MCP
+// surface reads. Storage is the promise — a restart keeps it — and the environment is only the
+// fallback, so a machine that names no folder still answers `root-unknown` instead of guessing.
+test('settings.projectsRoot survives a restart and is the root POST /mcp reads', async () => {
+  const configured = mkdtempSync(join(tmpdir(), 'video-studio-worker-root-settings-'))
+  const previous = process.env['ORCA_VIDEO_STUDIO_ROOT']
+  // Nothing names a folder: the case the ticket calls "dynamic over an empty env".
+  delete process.env['ORCA_VIDEO_STUDIO_ROOT']
+  try {
+    writeEpisode(join(configured, EPISODE.slug))
+
+    const first = await mountWorker(main)
+    assert.deepEqual(
+      await first.request('settings.projectsRoot.get'),
+      { saved: null, effective: null, source: 'unset' },
+      'nothing configured and nothing in the environment'
+    )
+
+    // The field trims what it is given and keeps it under a key that names no owner (ADR-0002).
+    assert.deepEqual(await first.request('settings.projectsRoot.set', { path: `  ${configured}  ` }), {
+      saved: configured,
+      effective: configured,
+      source: 'settings'
+    })
+    assert.equal(first.host.data().storage['settings.projectsRoot'], configured)
+
+    // Clearing the field puts the answer back to "nothing configured" rather than to a stale path.
+    assert.deepEqual(await first.request('settings.projectsRoot.set', { path: '   ' }), {
+      saved: null,
+      effective: null,
+      source: 'unset'
+    })
+    await first.request('settings.projectsRoot.set', { path: configured })
+
+    const stored = first.host.data().storage as Record<string, JsonValue>
+    await first.deactivate()
+
+    // A restart keeps the answer, and a tool call over POST /mcp reads that folder — not a
+    // second, empty store and not the absent environment variable.
+    const second = await mountWorker(main, { host: mockHost({ storage: { ...stored } }) })
+    assert.deepEqual(await second.request('settings.projectsRoot.get'), {
+      saved: configured,
+      effective: configured,
+      source: 'settings'
+    })
+    const answer = await mcpTool(await mcpPort(second), 'video.episode.list')
+    assert.equal(answer['total'], 1)
+    const episodes = answer['episodes'] as Array<{ slug: string; title: string; dir: string }>
+    assert.equal(episodes[0].slug, EPISODE.slug)
+    assert.equal(episodes[0].title, EPISODE.title)
+    assert.equal(episodes[0].dir, join(configured, EPISODE.slug))
+    await second.deactivate()
+  } finally {
+    if (previous === undefined) delete process.env['ORCA_VIDEO_STUDIO_ROOT']
+    else process.env['ORCA_VIDEO_STUDIO_ROOT'] = previous
+    rmSync(configured, { recursive: true, force: true })
+  }
+})
+
+test('a read-only scan leaves every file and mtime in the projects root exactly as it found them', async () => {
+  const worker = await mountWorker(main)
+  const root = mkdtempSync(join(tmpdir(), 'video-studio-worker-scan-readonly-'))
+  try {
+    writeEpisode(join(root, EPISODE.slug))
+    // The three other kinds a projects folder holds: a template, a shared folder and a stranger.
+    mkdirSync(join(root, 'templates', 'shot-table'), { recursive: true })
+    writeFileSync(join(root, 'templates', 'shot-table', 'shots.md'), '# Shot 表\n')
+    mkdirSync(join(root, 'shared', 'brand'), { recursive: true })
+    writeFileSync(join(root, 'shared', 'brand', 'palette.json'), '{ "canvas": "#111" }\n')
+    mkdirSync(join(root, 'scratch-notes'), { recursive: true })
+    writeFileSync(join(root, 'scratch-notes', 'todo.md'), '- nothing\n')
+
+    const before = fingerprint(root)
+    assert.deepEqual(await worker.request('settings.projectsRoot.set', { path: root }), {
+      saved: root,
+      effective: root,
+      source: 'settings'
+    })
+    const scanned = await worker.request('index.scan', { root })
+    if (!scanned.ok) assert.fail(scanned.error.message)
+    assert.equal(scanned.index.root, root)
+    // The folder the scan could describe from its own descriptor is declared; the three strangers
+    // beside it are not, and a guess never makes a folder adoptable (Spec §4.8.1).
+    assert.equal(scanned.index.counts.declared, 1, 'the Episode is the declared entry')
+    assert.equal(scanned.index.entries.length, 4, 'every folder in the root is classified')
+
+    // ADR-0011: the first look at a projects folder is a read. Content and mtime both stay put.
+    assert.deepEqual(fingerprint(root), before, 'a scan wrote nothing into the folder it read')
+  } finally {
+    await worker.deactivate()
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('video.preset.validate passes the bundled pack and video.preset.list finds it', async () => {
+  const worker = await mountWorker(main)
+  try {
+    const port = await mcpPort(worker)
+    // The same call a person makes from the panel: the folder the README documents.
+    const validated = await mcpTool(port, 'video.preset.validate', { dir: BUNDLED_PRESET_DIR })
+    assert.equal(validated['valid'], true, JSON.stringify(validated['issues']))
+    assert.deepEqual(validated['issues'], [])
+
+    const listed = await mcpTool(port, 'video.preset.list')
+    const presets = listed['presets'] as Array<{ id: string; name: string; version: string; dir: string }>
+    const chaoai = presets.find((preset) => preset.id === 'chaoai-v3')
+    assert.ok(chaoai !== undefined, `chaoai-v3 is in ${JSON.stringify(presets)}`)
+    assert.equal(chaoai.name, 'ChaoAI V3')
+    assert.match(chaoai.version, /^\d+\.\d+\.\d+$/)
+
+    // Spec §4.4.1: a Preset is data. JSON and Markdown only, no binary, no script, and no
+    // folder of a person's machine baked into it.
+    const files = filesUnder(BUNDLED_PRESET_DIR)
+    assert.ok(files.length > 0, 'the pack has files')
+    for (const file of files) {
+      assert.match(file, /\.(json|md)$/, `${file} is JSON or Markdown`)
+      const text = readFileSync(join(BUNDLED_PRESET_DIR, file), 'utf8')
+      assert.equal(
+        /\/Users\/|whutlichao/.test(text),
+        false,
+        `${file} names no folder or owner of a machine`
+      )
+    }
+
+    // Every path the pack names points at a file in the pack, so a person who opens one finds it.
+    const manifest = JSON.parse(readFileSync(join(BUNDLED_PRESET_DIR, 'preset.json'), 'utf8')) as {
+      theme: string
+      gates: string[]
+      templates: Record<string, string>
+    }
+    assert.ok(existsSync(join(BUNDLED_PRESET_DIR, manifest.theme)), 'theme.json is referenced and present')
+    for (const file of [...manifest.gates, ...Object.values(manifest.templates)]) {
+      assert.ok(existsSync(join(BUNDLED_PRESET_DIR, file)), `${file} is referenced and present`)
+    }
+
+    // The thresholds M1-6 already judges: the same six Gates, the same numbers, read by the same
+    // parser the Acceptance uses. A Pack that moved one of them would fail here before a render.
+    const gatesFile = parseGatesFile(
+      JSON.parse(readFileSync(join(BUNDLED_PRESET_DIR, 'gates', 'a1-a6.json'), 'utf8'))
+    )
+    if (!gatesFile.ok) assert.fail(gatesFile.reason)
+    assert.deepEqual(
+      gatesFile.gates.gates.map((gate) => gate.id),
+      ['A1', 'A2', 'A3', 'A4', 'A5', 'A6']
+    )
+    assert.equal(gatesFile.gates.preset.id, 'chaoai-v3')
+    const checks = gatesFile.gates.gates.flatMap((gate) =>
+      gate.checks.map((check) => `${check.metric}:${check.compare}:${check.threshold}`)
+    )
+    for (const wanted of [
+      'dynamicRatio:min:0.55',
+      'onlineRate:min:1',
+      'maxStaticSeconds:max:1.5',
+      'maxSyncErrorMs:max:80',
+      'peakErrorMs:max:10',
+      'loudnessLufs:min:-15.05',
+      'loudnessLufs:max:-13.95',
+      'truePeakDbtp:max:-1.45'
+    ]) {
+      assert.ok(checks.includes(wanted), `the pack keeps ${wanted}`)
+    }
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('the bundled Preset red lines load without touching H1–H4, and a person can relax one', async () => {
+  const worker = await mountWorker(main)
+  try {
+    const presetFile = JSON.parse(readFileSync(join(BUNDLED_PRESET_DIR, 'preset.json'), 'utf8')) as {
+      redLines: Array<{ id: string; match: string; message: string }>
+    }
+    assert.ok(presetFile.redLines.length > 0, 'the pack declares at least one rule')
+    assert.ok(presetFile.redLines.length <= 2, 'a Preset this small declares one or two rules')
+
+    const answer = await worker.request('hooks.redlines')
+    assert.deepEqual(
+      answer.preset.map((rule) => rule.id),
+      presetFile.redLines.map((rule) => rule.id)
+    )
+    for (const rule of answer.preset) {
+      assert.equal(
+        /^(H[1-4]|S[1-3])$/.test(rule.id.toUpperCase()),
+        false,
+        `${rule.id} takes no reserved id`
+      )
+      assert.equal(rule.closable, true)
+      assert.equal(rule.relaxed, false)
+    }
+
+    // Spec §4.7.1's 逐条可关: the switch works on a bundled rule exactly as on a loaded one.
+    const relaxed = await worker.request('hooks.preset.set', { id: answer.preset[0].id, enabled: false })
+    assert.deepEqual(relaxed.relaxed, [answer.preset[0].id])
+    assert.equal(relaxed.relaxedCount, 1)
+    assert.equal(relaxed.preset[0].relaxed, true)
+    await worker.deactivate()
+  } catch (error) {
+    await worker.deactivate()
+    throw error
   }
 })

@@ -3,7 +3,9 @@
 // storage. At M0 the worker owns no Episode data: it keeps the status bar item current, remembers
 // which console Tab a person left open, and answers the console's liveness question.
 import type { OrcaWorkerApi } from 'orca/worker'
+import type { JsonValue } from 'orca/host'
 import { spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { adoptEpisode, claimArtifacts } from './adopt.ts'
 import { readAcceptance, recordAcceptance, signReviewItem } from './acceptance.ts'
@@ -27,7 +29,7 @@ import {
 } from './mcp-server.ts'
 import type { ToolContext } from './mcp-tools.ts'
 import { planPort, probePort, runPort, startRunner } from './ports.ts'
-import type { ConsoleTab, RedLineCacheAnswer, RedLinesAnswer } from './protocol.ts'
+import type { ConsoleTab, ProjectsRootAnswer, RedLineCacheAnswer, RedLinesAnswer } from './protocol.ts'
 import { createQueue, type Queue } from './queue.ts'
 import {
   planMedia,
@@ -52,6 +54,13 @@ const CONSOLE_TAB = 'console.tab'
  * The Tabs the console draws, in its order; `console.tab.get` answers the first when in doubt.
  */
 const CONSOLE_TABS: readonly ConsoleTab[] = ['episodes', 'pipeline', 'queue', 'acceptance', 'settings']
+/**
+ * Where a person's projects root lives (Spec §4.8.2). The key names no owner (ADR-0002), so a
+ * folder install and a published one read the same setting instead of two half-configured ones.
+ */
+const PROJECTS_ROOT = 'settings.projectsRoot'
+/** The Preset this build ships, read once per start: the red lines the Settings Tab draws. */
+const BUNDLED_PRESET = fileURLToPath(new URL('../presets/chaoai-v3/preset.json', import.meta.url))
 /** Where the Preset's validated red-line rules are kept, so a restart still draws the table. */
 const RED_LINE_RULES = 'redlines.preset'
 /** Which of them a person relaxed (Spec §4.7.1): `storage:own`, because a switch is a decision. */
@@ -74,11 +83,21 @@ let queue: Queue | null = null
 
 /** This start's MCP HTTP server (Spec §4.6.3), bound on 127.0.0.1:4739 unless overridden. */
 let mcpServer: McpServer | null = null
+/**
+ * Set by `deactivate()`: a listener still waiting on storage must not start after it, or nothing
+ * would ever close the port it opened.
+ */
+let stopping = false
 let mcpStatus: Promise<McpServerStatus> = Promise.resolve({
   state: 'stopped',
   host: DEFAULT_MCP_HOST,
   port: DEFAULT_MCP_PORT
 })
+
+/** What storage said at this start, and what the next tool call reads (Spec §4.8.2). */
+let projectsRoot: string | null = null
+/** Resolves once the saved root has been read, so a panel never reports "unset" before it knows. */
+let projectsRootRestored: Promise<void> = Promise.resolve()
 
 /**
  * This start's red-line engine (Spec §4.7). Its memory lives and dies with the worker: the audit
@@ -105,8 +124,9 @@ function resolveMcpPort(): number {
 /**
  * What the MCP surface reads (Spec §4.6.3: one process hosts the server and the queue): this worker
  * start's storage and the queue it owns, so a tool call sees the Jobs the console queued and the
- * index a scan wrote — never a second, empty store beside them. `root` stays the environment's
- * answer, so a deployment that names none still answers `root-unknown` instead of guessing a folder.
+ * index a scan wrote — never a second, empty store beside them. `root` is resolved per call: the
+ * Settings Tab's saved path first, the environment second, so a deployment that names neither still
+ * answers `root-unknown` instead of guessing a folder.
  *
  * The queue is the instance this start made, not whatever the module holds now: a request that races
  * `deactivate()` still reads the Jobs that start settled, instead of throwing on a queue that is gone.
@@ -114,7 +134,11 @@ function resolveMcpPort(): number {
 function toolContext(orca: OrcaWorkerApi, startedQueue: Queue): ToolContext {
   return {
     storage: orca.storage,
-    root: process.env['ORCA_VIDEO_STUDIO_ROOT'] ?? null,
+    // Spec §4.8.2: the Settings Tab's answer first, the environment second, read at call time so
+    // a path saved while the worker is running is in force for the next tool call.
+    get root(): string | null {
+      return resolveProjectsRoot()
+    },
     pluginDir: fileURLToPath(new URL('..', import.meta.url)),
     queue: { get: () => startedQueue.get() }
   }
@@ -132,6 +156,34 @@ function isConsoleTab(value: unknown): value is ConsoleTab {
 /** Same bag, same rule: a name this build does not draw puts the console back on its first Tab. */
 function decodeConsoleTab(stored: unknown): ConsoleTab {
   return isConsoleTab(stored) ? stored : CONSOLE_TABS[0]
+}
+
+function isFilled(value: unknown): value is string {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
+/** Storage is a JSON bag: a hand edit or an older build may hold anything, so decode at the read. */
+function decodeProjectsRoot(stored: unknown): string | null {
+  return isFilled(stored) ? stored.trim() : null
+}
+
+/**
+ * The root an MCP tool reads right now: the saved path first, the environment second, nothing
+ * third. Answered per call rather than captured at activation, so a path saved in the Settings Tab
+ * is the one the next tool call uses — no restart in between (Spec §4.8.2).
+ */
+function resolveProjectsRoot(): string | null {
+  if (projectsRoot !== null) return projectsRoot
+  const fromEnv = process.env['ORCA_VIDEO_STUDIO_ROOT']
+  return isFilled(fromEnv) ? fromEnv.trim() : null
+}
+
+/** The answer the Settings Tab draws: what is saved, what is in force, and which one that is. */
+function projectsRootAnswer(): ProjectsRootAnswer {
+  const effective = resolveProjectsRoot()
+  const source: ProjectsRootAnswer['source'] =
+    projectsRoot !== null ? 'settings' : effective !== null ? 'environment' : 'unset'
+  return { saved: projectsRoot, effective, source }
 }
 
 /** Shaped like Orca's host errors, so a panel reads `invalid_params` rather than `action_failed`. */
@@ -279,15 +331,45 @@ function redLineAnswer(lines: RedLines): RedLinesAnswer {
 }
 
 /**
+ * A Preset's `redLines[]` from the one this build ships, or `null` when it declares none. Read-only
+ * and silently skipped on any failure: a missing or hand-edited pack must never block a start.
+ */
+function bundledPresetRedLines(): JsonValue | null {
+  try {
+    if (!existsSync(BUNDLED_PRESET)) return null
+    const parsed: unknown = JSON.parse(readFileSync(BUNDLED_PRESET, 'utf8'))
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+    const redLines = (parsed as { redLines?: unknown }).redLines
+    return Array.isArray(redLines) ? (redLines as JsonValue) : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Puts back the Preset's rules and the switches a person set, before the first hook can run. Reads
  * only: a worker start with nothing stored writes nothing, so storage says only what a person said.
+ * With nothing stored, the Preset this build ships is the table the Settings Tab draws.
  */
 async function restoreRedLines(orca: OrcaWorkerApi, lines: RedLines): Promise<void> {
   const stored = await orca.storage.get(RED_LINE_RULES)
-  if (stored !== null) lines.loadPreset(stored)
+  if (stored !== null) {
+    lines.loadPreset(stored)
+  } else {
+    const bundled = bundledPresetRedLines()
+    if (bundled !== null) {
+      const loaded = lines.loadPreset(bundled)
+      if (!loaded.ok) orca.log(`the bundled Preset red lines were refused: ${loaded.error.message}`)
+    }
+  }
   for (const id of decodeRelaxed(await orca.storage.get(RED_LINE_RELAXED))) {
     lines.setPresetEnabled(id, false)
   }
+}
+
+/** Reads the root a person saved for the Settings Tab (Spec §4.8.2). A start with none writes nothing. */
+async function restoreProjectsRoot(orca: OrcaWorkerApi): Promise<void> {
+  projectsRoot = decodeProjectsRoot(await orca.storage.get(PROJECTS_ROOT))
 }
 
 /** Keeps the table and the switches where a restart can find them (Spec §4.7.1's 已放宽). */
@@ -311,13 +393,21 @@ export default function activate(orca: OrcaWorkerApi): void {
   reportReading(orca)
 
   const mcpPort = resolveMcpPort()
-  const server = createMcpServer({
-    host: DEFAULT_MCP_HOST,
-    port: mcpPort,
-    context: toolContext(orca, currentQueue())
+  const context = toolContext(orca, currentQueue())
+  stopping = false
+  projectsRootRestored = restoreProjectsRoot(orca).catch((error: unknown) => {
+    orca.log(`the saved projects root could not be read: ${String(error)}`)
   })
-  mcpServer = server
-  mcpStatus = server.start().then(async (status) => {
+  // The listener starts after the saved root is in memory: a tool call that raced activation would
+  // otherwise read `null` and answer `root-unknown` for a folder a person had already configured.
+  mcpStatus = (async () => {
+    await projectsRootRestored
+    // A deactivate() that ran while storage was being read still has the last word.
+    if (stopping) return { state: 'stopped', host: DEFAULT_MCP_HOST, port: mcpPort } as McpServerStatus
+    const server = createMcpServer({ host: DEFAULT_MCP_HOST, port: mcpPort, context })
+    mcpServer = server
+    return await server.start()
+  })().then(async (status) => {
     await reportMcpProblem(orca, status)
     return status
   })
@@ -334,6 +424,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!isConsoleTab(tab)) throw invalidParams(`unknown console Tab: ${String(tab)}`)
     await orca.storage.set(CONSOLE_TAB, tab)
     return { tab }
+  })
+  // Spec §4.8.2, the Settings Tab's first half: the folder a person points the plugin at. Saving is
+  // a setting, so it lives in this plugin's storage and is read back on the next start; an empty
+  // field clears it and falls back to the environment rather than keeping a stale path.
+  orca.panels.handle('settings.projectsRoot.get', async () => {
+    await projectsRootRestored
+    return projectsRootAnswer()
+  })
+  orca.panels.handle('settings.projectsRoot.set', async ({ path }) => {
+    if (typeof path !== 'string') throw invalidParams('path must be a string; an empty one clears it.')
+    const next = path.trim() === '' ? null : path.trim()
+    await orca.storage.set(PROJECTS_ROOT, next)
+    projectsRoot = next
+    return projectsRootAnswer()
   })
   // Episodes are only ever reached through their descriptor (ADR-0003); these three are that door.
   orca.panels.handle('descriptor.read', async ({ dir }) => readEpisode(dir))
@@ -518,6 +622,9 @@ export function deactivate(): Promise<void> {
   }
   redLines = null
   restored = Promise.resolve()
+  projectsRoot = null
+  projectsRootRestored = Promise.resolve()
+  stopping = true
   const server = mcpServer
   mcpServer = null
   mcpStatus = Promise.resolve({ state: 'stopped', host: DEFAULT_MCP_HOST, port: resolveMcpPort() })

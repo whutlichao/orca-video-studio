@@ -383,7 +383,11 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
   let shellAnswer = { opened: true }
   let redLinesAnswer = options.redLines ?? NO_RELAXED
   let auditAnswer = options.audit ?? AUDIT
-  let cacheAnswer = options.cache ?? RED_LINE_CACHE
+  const cacheAnswer = options.cache ?? RED_LINE_CACHE
+  // The projects root a person configured, and the index a scan of it remembers: both are the
+  // worker's answers, so the page never invents either.
+  let projectsRootAnswer = options.projectsRoot ?? { saved: null, effective: null, source: 'unset' }
+  let indexAnswer = options.index ?? { ok: true, index: null }
 
   const tabElements = tabs.map((attributes) => new Element('button', attributes))
   const panelElements = panels.map((attributes) => new Element('section', attributes))
@@ -423,11 +427,28 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
     'redline-preset',
     'redline-audit',
     'redline-cache',
-    'redline-note'
+    'redline-note',
+    'episodes-empty',
+    'episodes-live',
+    'episodes-root',
+    'episodes-list',
+    'episodes-note',
+    'projects-root-input',
+    'projects-root-save',
+    'projects-root-scan',
+    'projects-root-source',
+    'projects-root-scan-note',
+    'projects-root-note'
   ]) {
-    const tag = ['refresh', 'acceptance-rerun', 'acceptance-desk'].includes(id) ? 'button' : 'div'
-    const attrs = id === 'mcp-conflict-banner' ? { id, hidden: '' } : { id }
-    byId.set(id, new Element(tag, attrs))
+    const button = ['refresh', 'acceptance-rerun', 'acceptance-desk', 'projects-root-save', 'projects-root-scan']
+    let tag = 'div'
+    if (id === 'projects-root-input') tag = 'input'
+    else if (button.includes(id)) tag = 'button'
+    const attrs = id === 'mcp-conflict-banner' || id === 'episodes-live' ? { id, hidden: '' } : { id }
+    const element = new Element(tag, attrs)
+    // A stand-in input holds what a person typed, the way the frame's element does.
+    if (tag === 'input') element.value = ''
+    byId.set(id, element)
   }
 
   const elements = [...tabElements, ...panelElements, ...byId.values()]
@@ -467,6 +488,23 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
         }
         if (name === 'acceptance.get' || name === 'acceptance.judge') return Promise.resolve(acceptanceAnswer)
         if (name === 'hooks.redlines') return Promise.resolve(redLinesAnswer)
+        if (name === 'settings.projectsRoot.get') return Promise.resolve(projectsRootAnswer)
+        if (name === 'settings.projectsRoot.set') {
+          const path = String(input?.path ?? '').trim()
+          projectsRootAnswer =
+            path === '' ? { saved: null, effective: null, source: 'unset' } : { saved: path, effective: path, source: 'settings' }
+          return Promise.resolve(projectsRootAnswer)
+        }
+        if (name === 'index.list') return Promise.resolve(indexAnswer)
+        if (name === 'index.scan') {
+          const scan =
+            options.scan ?? {
+              ok: false,
+              error: { code: 'index-root-missing', message: 'no projects root was given to scan' }
+            }
+          if (scan.ok) indexAnswer = scan
+          return Promise.resolve(scan)
+        }
         if (name === 'hooks.audit') return Promise.resolve(auditAnswer)
         if (name === 'hooks.cache.get') return Promise.resolve(cacheAnswer)
         if (name === 'hooks.preset.set') {
@@ -631,7 +669,8 @@ test('the refresh button asks the worker again and says how it went', async () =
   await settle()
 
   // One read of the Tab, one liveness answer, one queue read, one Acceptance read, one MCP status
-  // read and the red-line area's three reads on open, and the same again on the press.
+  // read, the red-line area's three reads, the projects root and the index that scan remembers on
+  // open — and the same again on the press.
   assert.deepEqual(
     console.requests.map((request) => request.name),
     [
@@ -643,6 +682,8 @@ test('the refresh button asks the worker again and says how it went', async () =
       'hooks.redlines',
       'hooks.audit',
       'hooks.cache.get',
+      'settings.projectsRoot.get',
+      'index.list',
       'console.tab.get',
       'status.get',
       'queue.get',
@@ -650,7 +691,9 @@ test('the refresh button asks the worker again and says how it went', async () =
       'mcp.status',
       'hooks.redlines',
       'hooks.audit',
-      'hooks.cache.get'
+      'hooks.cache.get',
+      'settings.projectsRoot.get',
+      'index.list'
     ]
   )
   assert.equal(console.byId.get('worker').textContent, 'Worker ready · start 2')
@@ -1166,4 +1209,139 @@ test('keeps the red-line area readable at 360px, switches included', () => {
   // A long rule message wraps instead of widening the column or being cut off.
   assert.match(css, /\.rule-match,\s*\n?\.rule-message\s*{[^}]*overflow-wrap:\s*anywhere/)
   assert.match(css, /\.audit-entry\s*{[^}]*overflow-wrap:\s*anywhere/)
+})
+
+/**
+ * The ticket's first gap: the Settings Tab is where a person names the projects folder, and the
+ * page has to keep the two things above it that already worked — the port-conflict banner and the
+ * red-line area with 「这是网，不是沙箱」.
+ */
+test('Settings offers a projects-root field, a Save and a read-only Scan above the red-line area', async () => {
+  const input = page.match(/<input\b[^>]*id="projects-root-input"[^>]*>/)?.[0] ?? ''
+  assert.match(input, /type="text"/, 'the field is a text input a person can type a path into')
+  assert.match(page, /<button\b[^>]*id="projects-root-save"[^>]*>\s*Save\s*</)
+  assert.match(page, /<button\b[^>]*id="projects-root-scan"[^>]*>[^<]*Scan[^<]*</)
+  // The scan is the read-only one: the button says so, and nothing here promises a write.
+  assert.match(page, /<button\b[^>]*id="projects-root-scan"[^>]*>[^<]*read-only[^<]*</)
+
+  // The two blocks this ticket must not regress are still in the panel, banner first.
+  assert.ok(page.indexOf('id="mcp-conflict-banner"') < page.indexOf('id="projects-root-input"'))
+  assert.ok(page.indexOf('id="projects-root-input"') < page.indexOf('id="settings-redlines"'))
+
+  const console = loadConsole('settings')
+  await settle()
+  assert.deepEqual(console.requests.filter((request) => request.name === 'settings.projectsRoot.get').length, 1)
+  assert.match(text(console.byId.get('redline-boundary')), /这是网，不是沙箱/)
+})
+
+/**
+ * Save is the write, and the line under it says which answer is in force — a person who typed a
+ * path must be able to tell that from a path the environment supplied.
+ */
+test('saving a projects root names where the answer now comes from', async () => {
+  const console = loadConsole('settings')
+  await settle()
+  assert.match(text(console.byId.get('projects-root-source')), /Nothing configured/)
+
+  console.byId.get('projects-root-input').value = '  /tmp/projects-fixture  '
+  console.byId.get('projects-root-save').fire('click')
+  await settle()
+
+  // The page trims what a person typed before it asks the worker to keep it.
+  assert.deepEqual(
+    console.requests
+      .filter((request) => request.name === 'settings.projectsRoot.set')
+      .map((request) => ({ path: String(request.input.path) })),
+    [{ path: '/tmp/projects-fixture' }]
+  )
+  assert.match(text(console.byId.get('projects-root-source')), /Configured · \/tmp\/projects-fixture/)
+  assert.match(text(console.byId.get('projects-root-note')), /Saved/)
+})
+
+/** The environment is the fallback, so the line has to be able to say so instead of "configured". */
+test('a root that came from the environment reads as environment, not as a saved setting', async () => {
+  const console = loadConsole('settings', EMPTY_QUEUE, NO_EPISODE, {
+    projectsRoot: { saved: null, effective: '/tmp/env-projects', source: 'environment' }
+  })
+  await settle()
+  assert.match(text(console.byId.get('projects-root-source')), /Environment · \/tmp\/env-projects/)
+  // A scan of the fallback root is allowed, so the button is never dead while a root is in force.
+  assert.equal(console.byId.get('projects-root-scan').disabled, false)
+})
+
+/**
+ * The ticket's second half of the first gap: one press reads the folder and the Episodes Tab shows
+ * what it found, without a second trip through the worker.
+ */
+test('the read-only Scan reads the configured folder and redraws the Episodes Tab', async () => {
+  const scanned = {
+    ok: true,
+    index: {
+      root: '/tmp/projects-fixture',
+      entries: [
+        { slug: 'ep-a', kind: 'episode', confidence: 'declared', evidence: ['episode.video.json'], adoptable: true },
+        { slug: 'brand', kind: 'shared', confidence: 'guessed', evidence: ['brand'], marker: 'brand' }
+      ],
+      counts: {
+        declared: 1,
+        alias: 0,
+        guessed: 1,
+        unrecognized: 0,
+        corrected: 0,
+        episode: 1,
+        template: 0,
+        shared: 1
+      }
+    }
+  }
+  const console = loadConsole('episodes', EMPTY_QUEUE, NO_EPISODE, {
+    projectsRoot: { saved: '/tmp/projects-fixture', effective: '/tmp/projects-fixture', source: 'settings' }
+  })
+  await settle()
+
+  // Nothing has been scanned in this worker start, and the Tab says that instead of "no Episodes".
+  assert.equal(console.byId.get('episodes-live').hidden, true)
+  assert.match(text(console.byId.get('episodes-note')), /scan/i)
+  assert.match(page, /id="episodes-empty"[\s\S]*?No Episodes yet/)
+
+  const console2 = loadConsole('episodes', EMPTY_QUEUE, NO_EPISODE, {
+    projectsRoot: { saved: '/tmp/projects-fixture', effective: '/tmp/projects-fixture', source: 'settings' },
+    scan: scanned
+  })
+  await settle()
+  console2.byId.get('projects-root-scan').fire('click')
+  await settle()
+
+  assert.deepEqual(
+    console2.requests.filter((request) => request.name === 'index.scan').map((request) => ({ root: String(request.input.root) })),
+    [{ root: '/tmp/projects-fixture' }]
+  )
+  // The summary counts the four confidence tiers the index uses (Spec §4.8.1).
+  const summary = text(console2.byId.get('projects-root-scan-note'))
+  assert.match(summary, /1 declared/)
+  assert.match(summary, /1 guessed/)
+  // The saved root reached the input, so a person sees what will be scanned before pressing.
+  assert.equal(console2.byId.get('projects-root-input').value, '/tmp/projects-fixture')
+  // And the Episodes Tab now draws what the scan read: the empty state steps aside.
+  assert.equal(console2.byId.get('episodes-live').hidden, false)
+  assert.match(text(console2.byId.get('episodes-list')), /ep-a/)
+  assert.match(text(console2.byId.get('episodes-root')), /\/tmp\/projects-fixture/)
+})
+
+/** A scan the worker refuses is reported where a person pressed, not swallowed. */
+test('a refused scan says why, and leaves the Episodes Tab as it was', async () => {
+  const console = loadConsole('settings', EMPTY_QUEUE, NO_EPISODE, {
+    projectsRoot: { saved: null, effective: null, source: 'unset' }
+  })
+  await settle()
+  console.byId.get('projects-root-scan').fire('click')
+  await settle()
+
+  const note = text(console.byId.get('projects-root-note'))
+  assert.match(note, /index-root-missing/)
+  // Nothing was asked to scan a root the page does not have.
+  assert.deepEqual(
+    console.requests.filter((request) => request.name === 'index.scan'),
+    []
+  )
 })

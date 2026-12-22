@@ -77,6 +77,19 @@ export type RedLineCacheAnswer = {
   upstreamBranches: string[]
 }
 
+/**
+ * The projects root a person configured in the Settings Tab, and which answer is in force
+ * (Spec §4.8.2): `saved` is what storage holds, `effective` is what an MCP tool call reads right
+ * now — the saved path when there is one, else the environment's — and `source` says which.
+ */
+export type ProjectsRootSource = 'settings' | 'environment' | 'unset'
+
+export type ProjectsRootAnswer = {
+  saved: string | null
+  effective: string | null
+  source: ProjectsRootSource
+}
+
 declare module 'orca' {
   interface PluginRequests {
     /** Which start this worker is, read from storage. The console shows it as its liveness proof. */
@@ -94,6 +107,19 @@ declare module 'orca' {
      * draw, so a stray caller cannot leave the console on a Tab it cannot reopen.
      */
     'console.tab.set': { input: { tab: ConsoleTab }; output: { tab: ConsoleTab } }
+
+    /**
+     * The projects root the Settings Tab shows (Spec §4.8.2): the path a person saved, the one an
+     * MCP tool would read right now, and which of the two answered. Reading costs no write.
+     */
+    'settings.projectsRoot.get': { input: Record<string, never>; output: ProjectsRootAnswer }
+
+    /**
+     * Saves the projects root, trimmed; an empty string clears it and falls back to the
+     * environment. The key names no owner (ADR-0002), so a folder install and a published one read
+     * the same setting, and the next tool call reads the new root without a restart.
+     */
+    'settings.projectsRoot.set': { input: { path: string }; output: ProjectsRootAnswer }
 
     /**
      * Current MCP listener status (Spec §4.6.3), including structured `port_conflict` details

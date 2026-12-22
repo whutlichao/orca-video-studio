@@ -70,7 +70,7 @@
         aria-labelledby="tab-episodes"
         tabindex="0"
       >
-        <div class="empty">
+        <div class="empty" id="episodes-empty">
           <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
             <rect x="3" y="5" width="18" height="14" rx="2.5" />
             <path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none" />
@@ -78,6 +78,14 @@
           <h2>No Episodes yet</h2>
           <p>An Episode is one video, from script to delivery. Its Episode Descriptor points at the material and records the Stage State of each Stage. None has been created yet, so the list is empty.</p>
           <p class="next">Next: create an Episode, and its Preset and Stages appear here.</p>
+        </div>
+
+        <!-- Spec §4.8.2: what a read-only scan of the projects folder found. The empty state
+             above stays until an index exists, so "not scanned yet" and "nothing there" differ. -->
+        <div class="episodes" id="episodes-live" hidden>
+          <p class="reading" id="episodes-root"></p>
+          <ul class="episodes-list" id="episodes-list" aria-label="Episodes"></ul>
+          <p class="episodes-note" id="episodes-note" role="status"></p>
         </div>
       </section>
 
@@ -204,6 +212,28 @@
             <strong class="mcp-banner-title" id="mcp-conflict-title">MCP port conflict</strong>
             <p class="mcp-banner-detail" id="mcp-conflict-detail"></p>
             <p class="mcp-banner-hint" id="mcp-conflict-hint"></p>
+          </div>
+
+          <!-- Spec §4.8.2: the projects folder a person points the plugin at. Save writes the
+               setting; Scan only reads the folder, so nothing is ever written into it (ADR-0011). -->
+          <div class="projects-root" id="settings-root-panel">
+            <h2 class="section-title" id="projects-root-title">Projects root</h2>
+            <label class="field-label" for="projects-root-input">Projects folder</label>
+            <input
+              class="field-input"
+              id="projects-root-input"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="a folder that holds one Episode per subfolder"
+            />
+            <div class="field-actions">
+              <button class="action" id="projects-root-save" type="button">Save</button>
+              <button class="action" id="projects-root-scan" type="button">Scan (read-only)</button>
+            </div>
+            <p class="reading" id="projects-root-source"></p>
+            <p class="reading" id="projects-root-scan-note"></p>
+            <p class="redline-note" id="projects-root-note" role="status"></p>
           </div>
 
           <!-- Spec §4.7.1's 红线区: what the four hooks refuse and what they only warn about, the

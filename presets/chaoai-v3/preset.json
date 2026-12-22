@@ -1,0 +1,35 @@
+{
+  "id": "chaoai-v3",
+  "name": "ChaoAI V3",
+  "version": "1.0.0",
+  "compatible": {
+    "plugin": ">=0.1 <1.0",
+    "descriptor": [1]
+  },
+  "providers": {
+    "script": { "id": "preset-template", "config": {} },
+    "tts": { "id": "edge-tts", "config": {} },
+    "render": { "id": "engine-cli", "config": { "kitPath": "brand/kit-chaoai-v3.js" } },
+    "audio-mix": { "id": "ffmpeg-cli", "config": {} },
+    "qa": { "id": "capture-cli", "config": {} }
+  },
+  "gates": ["gates/a1-a6.json"],
+  "templates": {
+    "script": "templates/script.md",
+    "shots": "templates/shots.md",
+    "checksheet": "templates/delivery-checklist.md"
+  },
+  "theme": "theme.json",
+  "redLines": [
+    {
+      "id": "no-kit-overwrite",
+      "match": "/kit-chaoai-v3\\.js/i",
+      "message": "视觉组件包是外部引擎的资产：直接改它会让成片与对拍金标不一致。改样式请走 theme.json，改渲染请提交引擎侧变更。"
+    },
+    {
+      "id": "no-placeholder-voice",
+      "match": "/placeholder\\s*(音|voice)|占位配音|TODO\\s*voice/i",
+      "message": "配音不是占位：voice Stage 的产物必须是真实 TTS 输出，占位音会让 A2/A4 的判定与听感同时失真。"
+    }
+  ]
+}

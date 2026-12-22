@@ -191,6 +191,53 @@ body {
   color: var(--orca-foreground);
 }
 
+.empty[hidden] {
+  display: none;
+}
+
+/* The Episodes Tab's read-only list (Spec §4.8.2). `hidden` has to outrank `display: flex`, the
+   same reason the Queue Tab sets it explicitly. */
+.episodes {
+  width: min(100%, 340px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.episodes[hidden] {
+  display: none;
+}
+
+.episodes-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.episode {
+  font-size: 12px;
+  padding: 4px 6px;
+  color: var(--orca-card-foreground);
+  background: var(--orca-card);
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  overflow-wrap: anywhere;
+}
+
+.episodes-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+  overflow-wrap: anywhere;
+}
+
 .foot {
   display: flex;
   flex-wrap: wrap;
@@ -760,6 +807,39 @@ body {
   font-size: 11px;
   color: var(--orca-muted-foreground);
   overflow-wrap: break-word;
+}
+
+/* The Settings Tab's projects root (Spec §4.8.2). Same column discipline as the red-line area: a
+   path is longer than 360px the moment it refuses to wrap, and nothing may widen the sidebar. */
+.projects-root {
+  width: min(100%, 340px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-width: 0;
+}
+
+.field-label {
+  font-size: 11px;
+  color: var(--orca-muted-foreground);
+}
+
+.field-input {
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 6px;
+  min-width: 0;
+  color: var(--orca-foreground);
+  background: var(--orca-background);
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+}
+
+.field-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* The Settings Tab's red-line area (Spec §4.7.1, T6). Same column discipline as the Acceptance and
