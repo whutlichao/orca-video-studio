@@ -198,8 +198,8 @@ test('keeps the activation count in storage, so a restart reads what the last st
 
 test('remembers the Tab the console shows, so a refresh or a restart opens where the person left', async () => {
   const worker = await mountWorker(main)
-  // Nothing stored yet: the console lands on the first of its five Tabs.
-  assert.deepEqual(await worker.request('console.tab.get'), { tab: 'episodes' })
+  // Nothing stored yet: the console lands on the first of its Tabs, 概览.
+  assert.deepEqual(await worker.request('console.tab.get'), { tab: 'overview' })
 
   assert.deepEqual(await worker.request('console.tab.set', { tab: 'acceptance' }), { tab: 'acceptance' })
   assert.deepEqual(worker.host.data().storage, {
@@ -216,15 +216,83 @@ test('remembers the Tab the console shows, so a refresh or a restart opens where
 })
 
 test('falls back to the first Tab for a stored name this build does not draw, and refuses to write it', async () => {
-  const worker = await mountWorker(main, { host: mockHost({ storage: { 'console.tab': 'timeline' } }) })
-  assert.deepEqual(await worker.request('console.tab.get'), { tab: 'episodes' })
+  // `episodes` is the Tab name build 0.1.0 stored; this console draws 概览 instead, so it falls back.
+  const worker = await mountWorker(main, { host: mockHost({ storage: { 'console.tab': 'episodes' } }) })
+  assert.deepEqual(await worker.request('console.tab.get'), { tab: 'overview' })
 
   // Storage or a caller can name anything; a Tab this console does not draw is refused, not stored.
   await assert.rejects(
     () => worker.request('console.tab.set', { tab: 'timeline' as never }),
     (error: unknown) => (error as { code?: string }).code === 'invalid_params'
   )
-  assert.equal(worker.host.data().storage['console.tab'], 'timeline')
+  assert.equal(worker.host.data().storage['console.tab'], 'episodes')
+  await worker.deactivate()
+})
+
+test('remembers the Episode a person picked, and refuses a slug it would hand back to stage.status', async () => {
+  const worker = await mountWorker(main)
+  // Nothing picked yet: `null` is not 「the first Episode in the index」, so the console can tell
+  // the two apart and stay on its Overview instead of following an Episode nobody chose.
+  assert.equal(await worker.request('console.episode.get'), null)
+
+  const picked = { slug: 'ep-2026-03-launch', dir: '/episodes/ep-2026-03-launch' }
+  assert.deepEqual(await worker.request('console.episode.set', picked), picked)
+  assert.deepEqual(worker.host.data().storage['console.episode'], picked)
+  assert.deepEqual(await worker.request('console.episode.get'), picked)
+  await worker.deactivate()
+
+  // A restart drops the worker's memory: the pick has to come back from storage.
+  const restarted = await mountWorker(main, { host: mockHost({ storage: { 'console.episode': picked } }) })
+  assert.deepEqual(await restarted.request('console.episode.get'), picked)
+  await restarted.deactivate()
+
+  // A slug this worker would hand to `stage.status` is kebab-case, the same rule `adopt` enforces.
+  const strict = await mountWorker(main)
+  await assert.rejects(
+    () => strict.request('console.episode.set', { slug: '三月发布', dir: '/episodes/x' }),
+    (error: unknown) => (error as { code?: string }).code === 'invalid_params'
+  )
+  await assert.rejects(
+    () => strict.request('console.episode.set', { slug: 'ep-1', dir: '   ' }),
+    (error: unknown) => (error as { code?: string }).code === 'invalid_params'
+  )
+  assert.equal(strict.host.data().storage['console.episode'], undefined)
+  await strict.deactivate()
+})
+
+test('reads back a stored Episode it can no longer trust as null, instead of passing it on', async () => {
+  // A hand edit, or a build that once stored something else: the read decodes rather than trusts.
+  const unusable: JsonValue[] = [{ slug: 'Not-Kebab', dir: '/x' }, { slug: 'ep-1' }, { slug: 'ep-1', dir: '' }, 'ep-1']
+  for (const stored of unusable) {
+    const worker = await mountWorker(main, { host: mockHost({ storage: { 'console.episode': stored } }) })
+    assert.equal(await worker.request('console.episode.get'), null, `stored ${JSON.stringify(stored)}`)
+    await worker.deactivate()
+  }
+})
+
+test('preset.get reports the Preset this build ships, read from its own files', async () => {
+  const worker = await mountWorker(main)
+  const preset = (await worker.request('preset.get')) as {
+    id: string
+    name: string
+    version: string
+    validated: boolean
+    issues: string[]
+    gates: number
+    templates: number
+    rules: number
+  }
+
+  // The folder this plugin ships: presets/chaoai-v3. Every number is a count of something on disk,
+  // so a Preset edited by hand answers differently on the next read.
+  assert.equal(preset.id, 'chaoai-v3')
+  assert.equal(preset.name, 'ChaoAI V3')
+  assert.equal(preset.version, '1.0.0')
+  assert.equal(preset.validated, true)
+  assert.deepEqual(preset.issues, [])
+  assert.equal(preset.gates, 6, 'gates/a1-a6.json declares A1–A6')
+  assert.equal(preset.templates, 3, 'script, shots and the delivery checksheet')
+  assert.equal(preset.rules, 2, 'the two red lines preset.json declares')
   await worker.deactivate()
 })
 

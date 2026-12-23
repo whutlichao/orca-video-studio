@@ -33,7 +33,7 @@ Orca 的视频工作流控制台：把「一期视频」从脚本做到交付，
 
 | 位置 | 内容 |
 | --- | --- |
-| 侧边栏面板 | **Video Studio** 控制台，5 个 Tab：Episodes / Pipeline / Queue / Acceptance / Settings |
+| 侧边栏面板 | **Video Studio** 控制台，4 个日常 Tab：概览 / 流程 / 队列 / 验收，设置收进最右侧齿轮 |
 | 自定义编辑器 | `.video.json` 的原生审片台（Shots、Notes、Claim、Rerender、帧缩略图） |
 | 状态栏（左侧） | 队列读数 `▸ TTS 1/3 · GPU 0/1`（空闲时 `Video Studio · Idle`）；点击直达 Queue |
 | MCP server | 20 个 `video.<verb>.<noun>` 工具 + 5 个 Resource（含 `video://guide/workflow`） |
@@ -97,11 +97,11 @@ orca plugin dev unload .          # 收工时移除，别留在 Development fold
 
 假设你已经有一个在出片的项目目录（本仓库**不附带**任何 Episode、素材或成片）。
 
-**0. Settings Tab** — 设 `projectsRoot`（默认按当前 workspace 推导），并添加一个 Preset 目录。
+**0. 设置 Tab** — 设 `projectsRoot`（默认按当前 workspace 推导），并添加一个 Preset 目录。
 添加 Preset 时界面会列出：它将绑定的 Port 与 Provider、它会改的阈值（旧值 → 新值）、它会加的
 附加别名、它的可关规则默认开关。看清楚再启用。
 
-**1. 只读索引（Episodes Tab）** — 扫描 `projectsRoot`，**零写盘**。发现顺序依次是
+**1. 只读索引（概览 Tab）** — 扫描 `projectsRoot`，**零写盘**。发现顺序依次是
 `episode.video.json` → 别名 `*.chaoai.json` → 启发式（存在 `deliveries/vN/` 且存在
 `copy_v*/script_v*`）→ 否则 `unrecognized`。每条带 `confidence`：`declared` / `alias` /
 `guessed`；**`guessed` 会明确标成「这是猜的」**，不会伪装成事实。归类错了就在界面上纠正，
@@ -111,12 +111,12 @@ orca plugin dev unload .          # 收工时移除，别留在 Development fold
 磁盘上已有同名文件时，先备份成 `<name>.bak-<ISO8601>` 再动；采纳是幂等的（第二次不备份、
 不加目录）。`deliveries/vN/` 的内容哈希在采纳前后必须一致 —— 有测试守着这条。
 
-**3. Stage 与 Queue（Pipeline / Queue Tab）** — 每个 Stage 三动词：`plan` → `run` → `status`。
+**3. Stage 与 Queue（流程 / 队列 Tab）** — 每个 Stage 三动词：`plan` → `run` → `status`。
 七态：`pending`、`running`、`succeeded`、`failed`、`blocked`、`stale`、`skipped`。
 `blocked` 是**等人**，不是出错，必须带 `reason`（闭集 `human-review` / `owner-credential` /
 `quota` / `external-approval`）与机器可读的 `unblockedBy`（如 `acceptance.approved`）。
 
-Queue Tab 守三条：
+队列 Tab 守三条：
 
 - **机器级单飞**：同一 Port 同时只允许一个 `running` Job，第二次 `stage.run` 返回 `queued` 而
   不并行起 —— `tts` 与 `avatar-gpu` 背后是共享外部资源，双跑会同时占两份计费。
@@ -126,7 +126,7 @@ Queue Tab 守三条：
   `neutral`（空）/ `accent`（有 running）/ `warning`（有 blocked）/ `danger`（有 failed 或
   unrecovered）。
 
-**4. Acceptance Tab** — 双轨验收：机器判定的 Gate（逐条读数 + 证据位置）加人工复核项（要人签）。
+**4. 验收 Tab** — 双轨验收：机器判定的 Gate（逐条读数 + 证据位置）加人工复核项（要人签）。
 机器全过而人工未签时，结论是 **Awaiting review**，不是通过。Gate 可以重跑；重跑只读磁盘，不改
 交付。
 
@@ -226,7 +226,7 @@ video.preset.validate { "dir": "presets/my-preset" }
 `0.00/hr` 读数；**S3** `setsid`/`nohup` 起长驱动。
 
 **Preset 规则**以数据给出（`preset.json.redLines[]`），默认 `onError: "pass"`，逐条可关。关掉
-一条就写入设置并标注**「已放宽」**，Acceptance Tab 常显一条「有 N 条 Preset 规则已放宽」——
+一条就写入设置并标注**「已放宽」**，验收 Tab 常显一条「有 N 条 Preset 规则已放宽」——
 放宽是可见的，不是悄悄消失。Preset 规则**不能**覆盖或削弱硬红线：加载期就拒绝与 H1–H4 同
 `id` 的规则。
 
@@ -250,7 +250,7 @@ video.preset.validate { "dir": "presets/my-preset" }
 `declared` 还是 `guessed`。然后只跑 `script` 一个 Stage：先 `plan` 看它算出什么，再 `run`。
 第一期走通前别急着开第二个 Episode。
 
-**审片人** — 从 Acceptance Tab 进：先看机器 Gate 的读数与证据位置（`evidence` 指向哪个文件），
+**审片人** — 从验收 Tab 进：先看机器 Gate 的读数与证据位置（`evidence` 指向哪个文件），
 再签你的人工项。要逐帧看的用 `Open Review Desk`，那才是真播放器。一处要改就用 Note 圈出来 +
 Claim 认领，别直接把整片打回。
 
@@ -280,7 +280,7 @@ Episode 永远不会收到 `stale` 提示）。发之前跑一次 `video.preset.
 
 合计 **829,565 字节（约 810 KB）**，6 张，均在 Spec §4.4.5 的「≤ 6 张且合计 ≤ 8 MB」内。
 
-拍摄时点早于 M3-3，因此**不含 M3-3 在 Settings Tab 新增的红线区文案** —— `settings-conflict-dark.png`
+拍摄时点早于 M3-3，因此**不含 M3-3 在设置 Tab 新增的红线区文案** —— `settings-conflict-dark.png`
 里红线区还不存在，仍是「Nothing configured yet」空态。另需注意 Orca 的 `screenshots[]` 要求
 每张 ≥ 1280×800，这些图是侧栏真实宽度，所以它们只在 README 与 `assets/` 里，不在清单里
 （清单只声明 `icon` 与 `cover`）。
@@ -296,7 +296,7 @@ Episode 永远不会收到 `stale` 提示）。发之前跑一次 `video.preset.
 orca-plugin.json          # 清单：五项权限、1 面板、1 编辑器、1 状态栏项、1 MCP server、4 hooks
 src/                      # 无构建步骤，Orca 直接加载这些 .ts / .html / .mjs
   worker.ts               # 插件入口
-  console.html/.js        # 5 Tab 控制台
+  console.html/.js        # 侧边栏控制台：4 Tab + 齿轮
   episode.html/.js        # 原生审片台
   stages.ts  ports.ts     # 九 Stage 状态机、八个 Port
   avatar-gpu.ts           # 第九个 Port（lip-sync）

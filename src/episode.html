@@ -1,64 +1,105 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Review desk</title>
+    <title>审片台</title>
     <link rel="stylesheet" href="./skeleton.css" />
   </head>
-  <body>
-    <header class="head">
-      <h1>Review desk</h1>
-      <span class="phase" id="editor-phase">Loading…</span>
+  <body data-frame="editor">
+    <header class="ed-head">
+      <h1>审片台</h1>
+      <span class="hint" id="editor-phase">载入中…</span>
     </header>
 
-    <main class="review-desk">
-      <section class="conflicts" id="conflicts" hidden>
-        <div class="conflicts-head">
-          <h2>Conflicts</h2>
-          <span id="conflict-count">0</span>
-        </div>
-        <p class="reading">Nothing is written while a conflict stands.</p>
+    <main class="content">
+      <!-- A three-way conflict stops every write, so it comes before anything else on the page. -->
+      <section class="conflict" id="conflicts" hidden>
+        <span class="conflict-t" id="conflict-count">有 0 处三方冲突</span>
+        <p class="conflict-note">先把下面每一处选一边；都选完才会保存，绝不静默覆盖。</p>
         <ul class="conflict-list" id="conflict-list"></ul>
       </section>
 
-      <section id="document-state">
-        <p class="reading" id="document-summary">No document loaded.</p>
-      </section>
-
-      <section id="shots-section">
-        <h2 class="section-title">Shots</h2>
-        <ul class="shots" id="shots"></ul>
-      </section>
-
-      <section id="notes-section">
-        <h2 class="section-title">Notes</h2>
-        <ul class="notes" id="notes"></ul>
-        <div class="note-create">
-          <select id="note-shot" aria-label="Shot for new note"></select>
-          <input id="note-text" type="text" placeholder="Describe what to change" aria-label="New note text" />
-          <button type="button" class="action" id="note-add">Add note</button>
+      <!-- The summary: how much of the Episode has passed, and the four counts that add up to it. -->
+      <section class="card ed-summary">
+        <div class="ed-rate">
+          <span class="ed-rate-v" id="ed-rate">—</span>
+          <span class="ed-rate-k">通过率</span>
+        </div>
+        <div class="ed-counts">
+          <span><b class="num" id="ed-count-pending">0</b>待改</span>
+          <span><b class="num" id="ed-count-fixing">0</b>改中</span>
+          <span><b class="num" id="ed-count-rejected">0</b>驳回</span>
+          <span><b class="num" id="ed-count-passed">0</b>已通过</span>
         </div>
       </section>
 
-      <section id="rerender-section">
-        <h2 class="section-title">Rerender</h2>
+      <div class="ed-toolbar">
+        <div class="pills" role="group" aria-label="按状态筛选">
+          <button class="pill" type="button" id="ed-filter-all" data-filter="全部" aria-pressed="true">全部</button>
+          <button class="pill" type="button" id="ed-filter-pending" data-filter="待改" aria-pressed="false">待改</button>
+          <button class="pill" type="button" id="ed-filter-fixing" data-filter="改中" aria-pressed="false">改中</button>
+          <button class="pill" type="button" id="ed-filter-rejected" data-filter="驳回" aria-pressed="false">驳回</button>
+          <button class="pill" type="button" id="ed-filter-passed" data-filter="已通过" aria-pressed="false">已通过</button>
+        </div>
+      </div>
+
+      <div class="split">
+        <div class="shot-column">
+          <div class="sec-head">
+            <h2>镜头</h2>
+            <span class="sec-count" id="ed-shots-count"></span>
+          </div>
+          <ul class="shot-list" id="shots" aria-label="镜头列表"></ul>
+        </div>
+
+        <div class="viewer">
+          <figure class="preview">
+            <div class="preview-media" id="preview-media">
+              <div class="preview-state" id="preview-state">选一个镜头看画面</div>
+            </div>
+            <figcaption id="preview-caption"></figcaption>
+          </figure>
+
+          <div class="sec-head">
+            <h2>批注</h2>
+            <span class="sec-count" id="ed-notes-count"></span>
+          </div>
+          <ul class="notes" id="notes" aria-label="批注列表"></ul>
+
+          <details class="deleted" id="deleted-section">
+            <summary id="deleted-summary">已删除 (0)</summary>
+            <div class="deleted-body" id="deleted-list"></div>
+          </details>
+
+          <div class="note-create">
+            <select id="note-shot" aria-label="新批注属于哪个镜头"></select>
+            <input class="input" id="note-text" type="text" placeholder="要改什么？" aria-label="新批注内容" />
+            <button class="btn btn-primary btn-sm" id="note-add" type="button">加批注</button>
+          </div>
+        </div>
+      </div>
+
+      <section>
+        <div class="sec-head">
+          <h2>重渲</h2>
+          <span class="sec-count" id="rerender-note" role="status"></span>
+        </div>
         <div class="rerender-controls">
-          <label><input type="checkbox" id="rerender-neighbors" /> Include neighbours</label>
-          <button type="button" class="action" id="rerender-plan">Plan rerender</button>
+          <label><input type="checkbox" id="rerender-neighbors" /> 连相邻镜头一起</label>
+          <button class="btn btn-ghost btn-sm" id="rerender-plan" type="button">列出要重渲的镜头</button>
         </div>
         <ul class="rerender" id="rerender-list"></ul>
-        <p class="reading" id="rerender-note" role="status"></p>
       </section>
 
-      <section id="disk-section">
-        <h2 class="section-title">Review folder</h2>
-        <p class="reading" id="disk-reading">Checking review folder…</p>
+      <section>
+        <p class="hint" id="disk-reading">正在读审片目录…</p>
       </section>
     </main>
 
-    <footer class="foot">
-      <span id="editor-note" class="note" role="status"></span>
+    <footer class="footbar">
+      <span class="dot dot-ok" aria-hidden="true"></span>
+      <span id="editor-note" role="status"></span>
     </footer>
 
     <script src="./episode.js"></script>

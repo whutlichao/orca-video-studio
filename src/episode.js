@@ -3,14 +3,36 @@
 // Classic script: no import or export, no absolute paths, no localhost URLs. Media arrives from the
 // worker in independently padded base64 chunks decoded one chunk at a time, and any unresolved
 // merge conflict throws out of `session.merge` so Orca writes nothing until a person resolves it.
+//
+// The layout answers one question at a time: 左边是镜头，右边是选中镜头的画面和它的批注。What a
+// person reads changed with the rest of the console — a 通过率 and four counts instead of
+// `3 shots · 4 notes · nextNote 5`, a Chinese badge instead of a raw `status` field, and a deleted
+// note that is a record: folded away under 已删除 (N), greyed, struck through, and with no button.
 
+// ── the page ─────────────────────────────────────────────────────────────────────────────────
 const editorPhase = document.getElementById('editor-phase')
 const conflictsSection = document.getElementById('conflicts')
 const conflictCount = document.getElementById('conflict-count')
 const conflictList = document.getElementById('conflict-list')
-const documentSummary = document.getElementById('document-summary')
+const edRate = document.getElementById('ed-rate')
+const edCountPending = document.getElementById('ed-count-pending')
+const edCountFixing = document.getElementById('ed-count-fixing')
+const edCountRejected = document.getElementById('ed-count-rejected')
+const edCountPassed = document.getElementById('ed-count-passed')
+const edShotsCount = document.getElementById('ed-shots-count')
+const edNotesCount = document.getElementById('ed-notes-count')
 const shotsList = document.getElementById('shots')
 const notesList = document.getElementById('notes')
+const deletedSection = document.getElementById('deleted-section')
+const deletedSummary = document.getElementById('deleted-summary')
+const deletedList = document.getElementById('deleted-list')
+const previewMedia = document.getElementById('preview-media')
+const previewCaption = document.getElementById('preview-caption')
+const filterAll = document.getElementById('ed-filter-all')
+const filterPending = document.getElementById('ed-filter-pending')
+const filterFixing = document.getElementById('ed-filter-fixing')
+const filterRejected = document.getElementById('ed-filter-rejected')
+const filterPassed = document.getElementById('ed-filter-passed')
 const noteShotSelect = document.getElementById('note-shot')
 const noteTextInput = document.getElementById('note-text')
 const noteAddButton = document.getElementById('note-add')
@@ -20,6 +42,7 @@ const rerenderList = document.getElementById('rerender-list')
 const rerenderNote = document.getElementById('rerender-note')
 const diskReading = document.getElementById('disk-reading')
 const editorNote = document.getElementById('editor-note')
+
 
 // --- pure three-way merge aligned with src/merge.ts --------------------------------------------
 
@@ -212,7 +235,8 @@ if (typeof globalThis !== 'undefined') {
   globalThis.__reviewMergeConflictKey = mergeConflictKey
 }
 
-// --- editor state ------------------------------------------------------------------------------
+
+// --- state -------------------------------------------------------------------------------------
 
 let session = null
 let value = null
@@ -223,15 +247,37 @@ let mergeSides = null
 let lastRerender = null
 let autoNoteMediaRequested = false
 let diskPictureRequested = false
+/** The Shot whose frame the right-hand column shows, and what it last loaded. */
+let selectedShot = ''
+let previewLoadedKey = ''
+/** Which state the pills are narrowing to; 全部 is the default and the only one that shows 已删除. */
+let filter = '全部'
 const noteMediaCache = new Map()
 const objectUrls = []
+
+// --- the words ---------------------------------------------------------------------------------
+
+/** The tone each Note state's badge wears. */
+const NOTE_TONE = { 待改: 'warn', 改中: 'run', 驳回: 'danger', 已通过: 'ok' }
+/** The pills, in page order, each with the value it narrows to. */
+const FILTERS = [
+  { button: filterAll, value: '全部' },
+  { button: filterPending, value: '待改' },
+  { button: filterFixing, value: '改中' },
+  { button: filterRejected, value: '驳回' },
+  { button: filterPassed, value: '已通过' }
+]
+
+// --- small helpers ----------------------------------------------------------------------------
 
 function cloneDoc(doc) {
   return JSON.parse(JSON.stringify(doc))
 }
 
 function setError(message) {
-  editorNote.textContent = message || ''
+  // The footer is one dot and one line. With nothing to report it says 就绪, because a dot beside
+  // an empty slot reads as a panel that failed to draw its own status.
+  editorNote.textContent = message || '就绪'
 }
 
 function reviewFolder() {
@@ -251,13 +297,17 @@ function fpsOf(doc) {
   return doc && typeof doc.fps === 'number' && Number.isFinite(doc.fps) && doc.fps > 0 ? doc.fps : 30
 }
 
-function formatSeconds(frame, fps) {
-  if (typeof frame !== 'number' || !Number.isFinite(frame)) return '?'
-  return (frame / fps).toFixed(2) + 's'
+/** `mm:ss`, the way a cutting room says a position, and `tabular-nums` keeps it from jittering. */
+function formatTimecode(frame, fps) {
+  if (typeof frame !== 'number' || !Number.isFinite(frame)) return '??:??'
+  const seconds = Math.max(0, Math.round(frame / fps))
+  const mm = String(Math.floor(seconds / 60)).padStart(2, '0')
+  const ss = String(seconds % 60).padStart(2, '0')
+  return mm + ':' + ss
 }
 
 function valueLabel(item) {
-  if (item === undefined) return 'absent'
+  if (item === undefined) return '（这一份没有）'
   if (typeof item === 'string') return item
   return JSON.stringify(item)
 }
@@ -277,6 +327,57 @@ function nextNoteNumber(doc) {
 
 function formatNoteId(num) {
   return 'N' + String(num).padStart(3, '0')
+}
+
+/** One element with its class and its text: the three things a row on this page ever needs. */
+function node(tag, className, text) {
+  const element = document.createElement(tag)
+  if (className) element.className = className
+  if (text !== undefined) element.textContent = String(text)
+  return element
+}
+
+/** A state badge. The tone is the page's, the word is the Note's own. */
+function badge(tone, text) {
+  return node('span', 'badge badge-' + tone, text)
+}
+
+/** A Note's state, read from whatever the document calls it. Anything unrecognised is 待改. */
+function noteState(note) {
+  const raw = note && typeof note.status === 'string' ? note.status.trim() : ''
+  if (raw === '驳回' || raw === 'rejected') return '驳回'
+  if (raw === '改中' || raw === 'fixing' || raw === 'claimed') return '改中'
+  if (raw === '已通过' || raw === '通过' || raw === 'passed' || raw === 'done') return '已通过'
+  return '待改'
+}
+
+/**
+ * A Shot's state, decided by the Notes still open on it: 驳回 outranks 待改, which outranks 改中.
+ * A Shot nobody has anything to change is 已通过 — that is what "no open note" means to a person.
+ */
+function shotState(shot, notes) {
+  const mine = notes.filter((row) => row && row.shot === shot.id && row.deleted !== true)
+  const states = mine.map(noteState)
+  if (states.includes('驳回')) return '驳回'
+  if (states.includes('待改')) return '待改'
+  if (states.includes('改中')) return '改中'
+  return '已通过'
+}
+
+/** The summary: how many Shots there are, how many passed, and the four counts behind it. */
+function tally(doc) {
+  const shots = shotsOf(doc)
+  const notes = notesOf(doc)
+  const counts = { 待改: 0, 改中: 0, 驳回: 0, 已通过: 0 }
+  for (const shot of shots) counts[shotState(shot, notes)] += 1
+  const total = shots.length
+  const rate = total === 0 ? null : Math.round((counts['已通过'] / total) * 100)
+  return { counts, total, rate }
+}
+
+/** A grey plate where a frame would go: never a bright placeholder pretending to be a picture. */
+function statePlate(text) {
+  return node('div', 'preview-state', text)
 }
 
 // --- document mutations ------------------------------------------------------------------------
@@ -312,10 +413,10 @@ function resolveConflict(key, choice) {
     session.change(report.document)
     if (typeof session.flush === 'function') {
       session.flush().catch((error) => {
-        setError('Could not save resolved merge · ' + (error && error.code ? error.code : 'error'))
+        setError('存不下这次合并 · ' + (error && error.code ? error.code : 'error'))
       })
     }
-    setError('All conflicts resolved and saved.')
+    setError('冲突都按你的选择解决了，已保存。')
   }
 }
 
@@ -323,13 +424,13 @@ function addNote() {
   if (!value) return
   const text = (noteTextInput.value || '').trim()
   if (text === '') {
-    setError('Enter note text before adding a note.')
+    setError('先写一句要改什么。')
     return
   }
   const shots = shotsOf(value)
   const chosenShot = noteShotSelect.value || (shots[0] && shots[0].id) || ''
   if (chosenShot === '') {
-    setError('Select a shot for the new note.')
+    setError('先选一个镜头。')
     return
   }
   const next = cloneDoc(value)
@@ -340,6 +441,8 @@ function addNote() {
   next.notes = notes
   next.nextNote = num + 1
   noteTextInput.value = ''
+  selectedShot = chosenShot
+  if (filter !== '全部' && filter !== '待改') filter = '全部'
   setError('')
   commitDocument(next)
 }
@@ -363,6 +466,19 @@ function deleteNote(id) {
   if (!target || target.deleted === true) return
   target.deleted = true
   setError('')
+  commitDocument(next)
+}
+
+/** Marks one Shot for the next render pass without touching any other field of it. */
+function markShotForRerender(shotId) {
+  if (!value) return
+  const next = cloneDoc(value)
+  const shots = Array.isArray(next.shots) ? next.shots : []
+  for (const shot of shots) {
+    if (shot && shot.id === shotId) shot.rerender = true
+  }
+  next.shots = shots
+  setError('已把 ' + shotId + ' 标成要重渲，点「列出要重渲的镜头」看会动到哪些。')
   commitDocument(next)
 }
 
@@ -419,11 +535,7 @@ async function fetchMedia(target) {
 
 function mountNoteMedia(container, noteId) {
   const cached = noteMediaCache.get(noteId)
-  if (!cached) return
-  if (!cached.ok) {
-    container.textContent = cached.code
-    return
-  }
+  if (!cached || !cached.ok) return
   const img = document.createElement('img')
   img.alt = noteId
   img.src = 'data:' + cached.mime + ';base64,' + bytesToBase64(cached.bytes)
@@ -445,12 +557,13 @@ async function loadNoteMedia(noteId) {
   render()
 }
 
+/** Draws one Shot's own frame into the preview: a real clip when it has one, a plate when not. */
 async function loadShotMedia(shot, container) {
-  container.textContent = 'Loading…'
+  container.replaceChildren(statePlate('正在读这一镜的画面…'))
   try {
     const answer = await fetchMedia({ kind: 'shot', id: shot.id, clip: shot.clip || '' })
     if (!answer.ok) {
-      container.textContent = answer.error ? answer.error.code : 'media-unreadable'
+      container.replaceChildren(statePlate('这一镜的画面还读不到，先看下面的批注'))
       return
     }
     const blob = new Blob([answer.bytes], { type: answer.mime })
@@ -469,8 +582,8 @@ async function loadShotMedia(shot, container) {
     video.controls = true
     video.src = url
     container.replaceChildren(video)
-  } catch (error) {
-    container.textContent = (error && error.code) || 'media-unreadable'
+  } catch {
+    container.replaceChildren(statePlate('这一镜的画面还读不到，先看下面的批注'))
   }
 }
 
@@ -481,7 +594,7 @@ async function refreshDiskPicture() {
     const picture = await orca.plugin.request('review.picture', { review: reviewFolder() })
     if (!picture || picture.ok !== true) {
       const code = picture && picture.error ? picture.error.code : 'unavailable'
-      diskReading.textContent = 'Review folder unavailable · ' + code
+      diskReading.textContent = '审片目录读不到 · ' + code
       return
     }
     const shotsCount = picture.state ? picture.state.shots.length : 0
@@ -491,24 +604,23 @@ async function refreshDiskPicture() {
       : 0
     const warningCount = Array.isArray(picture.warnings) ? picture.warnings.length : 0
     diskReading.textContent =
-      'On disk: ' +
+      '磁盘上：' +
       shotsCount +
-      ' shots · ' +
+      ' 个镜头 · ' +
       notesCount +
-      ' notes · ' +
+      ' 条批注 · ' +
       dirsWithImages +
-      ' note folders with images · ' +
+      ' 个批注有图 · ' +
       warningCount +
-      ' warning' +
-      (warningCount === 1 ? '' : 's')
+      ' 条提示'
   } catch (error) {
-    diskReading.textContent = 'Review folder unavailable · ' + ((error && error.code) || 'error')
+    diskReading.textContent = '审片目录读不到 · ' + ((error && error.code) || 'error')
   }
 }
 
 async function runRerenderPlan() {
   if (!value) return
-  rerenderNote.textContent = 'Planning…'
+  rerenderNote.textContent = '正在算…'
   const activeNotes = notesOf(value)
     .filter((row) => row && typeof row.id === 'string' && row.deleted !== true)
     .map((row) => row.id)
@@ -520,12 +632,11 @@ async function runRerenderPlan() {
       neighbors: Boolean(rerenderNeighbors.checked)
     })
     if (!answer || answer.ok !== true) {
-      rerenderNote.textContent = 'Rerender failed · ' + (answer && answer.error ? answer.error.code : 'error')
+      rerenderNote.textContent = '算不出来 · ' + (answer && answer.error ? answer.error.code : 'error')
       return
     }
     lastRerender = answer
-    rerenderNote.textContent =
-      answer.affected.length + ' affected · ' + answer.untouched.length + ' untouched'
+    rerenderNote.textContent = '要重渲 ' + answer.affected.length + ' 个 · 不动 ' + answer.untouched.length + ' 个'
     const affectedSet = new Set(answer.affected)
     const next = cloneDoc(value)
     const shots = Array.isArray(next.shots) ? next.shots : []
@@ -538,12 +649,13 @@ async function runRerenderPlan() {
     next.shots = shots
     commitDocument(next)
   } catch (error) {
-    rerenderNote.textContent = 'Rerender failed · ' + ((error && error.code) || 'error')
+    rerenderNote.textContent = '算不出来 · ' + ((error && error.code) || 'error')
   }
 }
 
 // --- rendering ---------------------------------------------------------------------------------
 
+/** The conflict banner: it stops every write, so it says so before saying what to do. */
 function renderConflicts() {
   const hasConflicts = conflicts.length > 0
   conflictsSection.hidden = !hasConflicts
@@ -552,108 +664,193 @@ function renderConflicts() {
     // A conflict a person answered is worth one line: it says the file was written because of
     // their decision, not by itself (Spec §4.8.4: 冲突解决后再提交).
     if (settled.length > 0) {
-      setError(`Merged · ${settled.length} conflict(s) resolved`)
+      setError('已合并 · ' + settled.length + ' 处冲突按你的选择解决了')
     }
     conflictList.replaceChildren()
     return
   }
   const items = conflicts.map((conflict) => {
     const key = mergeConflictKey(conflict)
-    const li = document.createElement('li')
-    li.className = 'conflict-item'
+    const li = node('li', 'conflict-item')
     li.dataset.conflict = key
+    li.appendChild(
+      node(
+        'span',
+        '',
+        key + ' · 磁盘上 ' + valueLabel(conflict.outside) + ' · 这里 ' + valueLabel(conflict.mine)
+      )
+    )
 
-    const label = document.createElement('span')
-    label.textContent =
-      key +
-      ' · on disk ' +
-      valueLabel(conflict.outside) +
-      ' · here ' +
-      valueLabel(conflict.mine)
-
-    const actions = document.createElement('div')
-    actions.className = 'conflict-actions'
-
-    const useOutside = document.createElement('button')
+    const actions = node('div', 'conflict-actions')
+    const useOutside = node('button', 'btn btn-sm btn-ghost', '用磁盘上的')
     useOutside.type = 'button'
-    useOutside.className = 'action'
     useOutside.dataset.choice = 'outside'
-    useOutside.textContent = 'Use on-disk'
     useOutside.addEventListener('click', () => resolveConflict(key, 'outside'))
 
-    const keepMine = document.createElement('button')
+    const keepMine = node('button', 'btn btn-sm btn-accent', '用这里的')
     keepMine.type = 'button'
-    keepMine.className = 'action'
     keepMine.dataset.choice = 'mine'
-    keepMine.textContent = 'Keep here'
     keepMine.addEventListener('click', () => resolveConflict(key, 'mine'))
 
     actions.appendChild(useOutside)
     actions.appendChild(keepMine)
-    li.appendChild(label)
     li.appendChild(actions)
     return li
   })
   conflictList.replaceChildren.apply(conflictList, items)
 }
 
-function renderShots(doc) {
-  const fps = fpsOf(doc)
-  const shots = shotsOf(doc)
-  const rows = shots.map((shot) => {
-    const li = document.createElement('li')
-    li.className = 'shot'
-    li.dataset.shot = shot.id
+/** The summary bar: 通过率 first, because that is the one number a person scans for. */
+function renderSummary(doc) {
+  const { counts, total, rate } = tally(doc)
+  edRate.textContent = rate === null ? '—' : rate + '%'
+  edCountPending.textContent = String(counts['待改'])
+  edCountFixing.textContent = String(counts['改中'])
+  edCountRejected.textContent = String(counts['驳回'])
+  edCountPassed.textContent = String(counts['已通过'])
+  if (rate === null) edRate.textContent = '—'
+  return { counts, total }
+}
 
-    const head = document.createElement('div')
-    head.className = 'shot-head'
-    const title = document.createElement('span')
-    title.className = 'shot-id'
-    title.textContent =
-      shot.id +
-      ' · ' +
-      formatSeconds(shot.k0, fps) +
-      '–' +
-      formatSeconds(shot.k1, fps)
-    head.appendChild(title)
+/** The pills: one is pressed at a time, and each says what it narrows to. */
+function renderFilters() {
+  for (const entry of FILTERS) {
+    entry.button.setAttribute('aria-pressed', String(entry.value === filter))
+  }
+}
 
-    const status = document.createElement('span')
-    status.className = 'reading'
-    status.textContent = typeof shot.status === 'string' ? shot.status : 'none'
-    head.appendChild(status)
+/** One Shot in the left column: its timecode, its state, and the first thing to look at. */
+function shotItem(shot, notes) {
+  const state = shotState(shot, notes)
+  const open = notes.filter((row) => row && row.shot === shot.id && row.deleted !== true)
 
-    if (shot.rerender === true) {
-      const badge = document.createElement('span')
-      badge.className = 'shot-badge'
-      badge.textContent = 'rerender'
-      head.appendChild(badge)
-    }
-    li.appendChild(head)
+  const button = node('button', 'shot-item')
+  button.type = 'button'
+  button.dataset.shot = shot.id
+  button.setAttribute('aria-selected', String(shot.id === selectedShot))
 
-    if (typeof shot.vo === 'string' && shot.vo !== '') {
-      const vo = document.createElement('span')
-      vo.className = 'reading'
-      vo.textContent = shot.vo
-      li.appendChild(vo)
-    }
+  const top = node('span', 'si-top')
+  top.appendChild(node('span', 'si-id', shot.id))
+  top.appendChild(node('span', 'si-time', formatTimecode(shot.k0, fpsOf(value)) + '–' + formatTimecode(shot.k1, fpsOf(value))))
+  top.appendChild(badge(NOTE_TONE[state] || 'neutral', state))
+  button.appendChild(top)
 
-    const media = document.createElement('div')
-    media.className = 'shot-media'
-    media.dataset.shot = shot.id
-    if (typeof shot.clip === 'string' && shot.clip.trim() !== '') {
-      const button = document.createElement('button')
-      button.type = 'button'
-      button.className = 'action'
-      button.textContent = 'Show frame'
-      button.addEventListener('click', () => void loadShotMedia(shot, media))
-      media.appendChild(button)
-    }
-    li.appendChild(media)
-    return li
+  const line = typeof shot.vo === 'string' && shot.vo.trim() !== '' ? shot.vo.trim() : ''
+  button.appendChild(node('span', 'si-note', line === '' ? (open.length === 0 ? '没有待改的批注' : open.length + ' 条批注') : line))
+
+  button.addEventListener('click', () => {
+    selectedShot = shot.id
+    previewLoadedKey = ''
+    render()
   })
-  shotsList.replaceChildren.apply(shotsList, rows)
+  const li = node('li')
+  li.dataset.shot = shot.id
+  li.appendChild(button)
+  return li
+}
 
-  const selected = noteShotSelect.value
+/** One Note: what it says, its own picture when the review folder has one, and three buttons. */
+function noteCard(note) {
+  const state = noteState(note)
+  const li = node('li', 'card note')
+  li.dataset.note = note.id
+  li.dataset.status = state
+
+  const top = node('span', 'note-top')
+  top.appendChild(node('span', 'note-id', note.id))
+  if (typeof note.shot === 'string' && note.shot !== '') top.appendChild(node('span', 'note-shot', note.shot))
+  top.appendChild(badge(NOTE_TONE[state] || 'neutral', state))
+  li.appendChild(top)
+
+  li.appendChild(node('span', 'note-text', typeof note.text === 'string' ? note.text : ''))
+
+  const media = node('div', 'note-media')
+  mountNoteMedia(media, note.id)
+  li.appendChild(media)
+
+  const actions = node('span', 'note-actions')
+  // 认领 is the act of taking a Note on; once it is 改中 there is nothing left to claim, so the
+  // button is not drawn rather than drawn disabled — a dead control reads as a broken page.
+  if (state !== '改中') {
+    const claim = node('button', 'btn btn-primary btn-sm', '认领')
+    claim.type = 'button'
+    claim.dataset.action = 'claim'
+    claim.addEventListener('click', () => claimNote(note.id))
+    actions.appendChild(claim)
+  }
+  const rerender = node('button', 'btn btn-ghost btn-sm', '重新渲染此镜')
+  rerender.type = 'button'
+  rerender.dataset.action = 'rerender'
+  rerender.addEventListener('click', () => (note.shot ? markShotForRerender(note.shot) : setError('这条批注没写属于哪个镜头。')))
+  actions.appendChild(rerender)
+
+  const remove = node('button', 'linkbtn danger', '删除')
+  remove.type = 'button'
+  remove.dataset.action = 'delete'
+  remove.addEventListener('click', () => deleteNote(note.id))
+  actions.appendChild(remove)
+
+  li.appendChild(actions)
+  return li
+}
+
+/**
+ * The 已删除 fold. A deleted Note is a record of what a person decided, so it keeps its words and
+ * loses everything else: no 认领, no 重新渲染, no 删除. This is the one place on the page where no
+ * button is rendered at all.
+ */
+function deletedRow(note) {
+  const row = node('div', 'del-row')
+  row.dataset.note = note.id
+  row.appendChild(node('span', 'note-id', note.id))
+  row.appendChild(node('span', 'del-text', typeof note.text === 'string' ? note.text : ''))
+  row.appendChild(badge('neutral', '已删除'))
+  return row
+}
+
+function renderDeleted(notes) {
+  const deleted = notes.filter((note) => note && note.deleted === true)
+  deletedSection.hidden = deleted.length === 0
+  deletedSummary.textContent = '已删除 (' + deleted.length + ')'
+  deletedList.replaceChildren.apply(deletedList, deleted.map(deletedRow))
+}
+
+/** The selected Shot's frame, its timecode, and the way back to a picture when one is missing. */
+function renderPreview(doc) {
+  const shots = shotsOf(doc)
+  const shot = shots.find((one) => one && one.id === selectedShot) || null
+  if (!shot) {
+    previewCaption.textContent = ''
+    previewMedia.replaceChildren(statePlate(shots.length === 0 ? '这份文档里还没有镜头' : '这个筛选下没有镜头'))
+    return
+  }
+  const fps = fpsOf(doc)
+  previewCaption.textContent =
+    shot.id + ' · ' + formatTimecode(shot.k0, fps) + '–' + formatTimecode(shot.k1, fps)
+  if (typeof shot.clip !== 'string' || shot.clip.trim() === '') {
+    previewMedia.replaceChildren(statePlate('这一镜还没有渲染出画面'))
+    return
+  }
+  const key = shot.id + '|' + shot.clip
+  if (previewLoadedKey === key) return
+  previewLoadedKey = key
+  void loadShotMedia(shot, previewMedia)
+}
+
+function renderShots(doc) {
+  const shots = shotsOf(doc)
+  const notes = notesOf(doc)
+  const visible = shots.filter((shot) => shot && (filter === '全部' || shotState(shot, notes) === filter))
+  // A filter that hides the selected Shot must not leave a preview of something the list no longer
+  // offers: the selection follows the list.
+  if (!visible.some((shot) => shot.id === selectedShot)) {
+    selectedShot = visible.length > 0 ? visible[0].id : ''
+    previewLoadedKey = ''
+  }
+  edShotsCount.textContent = visible.length + ' / ' + shots.length
+  shotsList.replaceChildren.apply(shotsList, visible.map((shot) => shotItem(shot, notes)))
+
+  const chosen = noteShotSelect.value
   const options = shots.map((shot) => {
     const option = document.createElement('option')
     option.value = shot.id
@@ -661,70 +858,21 @@ function renderShots(doc) {
     return option
   })
   noteShotSelect.replaceChildren.apply(noteShotSelect, options)
-  if (selected && shots.some((shot) => shot.id === selected)) {
-    noteShotSelect.value = selected
-  } else if (shots.length > 0) {
-    noteShotSelect.value = shots[0].id
-  }
+  if (chosen && shots.some((shot) => shot.id === chosen)) noteShotSelect.value = chosen
+  else if (selectedShot !== '') noteShotSelect.value = selectedShot
+  else if (shots.length > 0) noteShotSelect.value = shots[0].id
 }
 
 function renderNotes(doc) {
   const notes = notesOf(doc)
-  const rows = notes.map((note) => {
-    const isDeleted = note.deleted === true
-    const li = document.createElement('li')
-    li.className = 'note-row'
-    li.dataset.note = note.id
-    li.dataset.deleted = String(isDeleted)
-
-    const head = document.createElement('div')
-    head.className = 'note-head'
-    const id = document.createElement('span')
-    id.className = 'note-id'
-    id.textContent = note.id + (note.shot ? ' · ' + note.shot : '')
-    head.appendChild(id)
-
-    const status = document.createElement('span')
-    status.className = 'reading'
-    status.textContent = isDeleted ? 'deleted' : (typeof note.status === 'string' ? note.status : '待改')
-    head.appendChild(status)
-    li.appendChild(head)
-
-    const text = document.createElement('span')
-    text.className = 'reading'
-    text.textContent = typeof note.text === 'string' ? note.text : ''
-    li.appendChild(text)
-
-    const media = document.createElement('div')
-    media.className = 'note-media'
-    mountNoteMedia(media, note.id)
-    li.appendChild(media)
-
-    const actions = document.createElement('div')
-    actions.className = 'note-actions'
-
-    const claim = document.createElement('button')
-    claim.type = 'button'
-    claim.className = 'action'
-    claim.dataset.action = 'claim'
-    claim.textContent = 'Claim'
-    claim.disabled = isDeleted
-    claim.addEventListener('click', () => claimNote(note.id))
-
-    const remove = document.createElement('button')
-    remove.type = 'button'
-    remove.className = 'action'
-    remove.dataset.action = 'delete'
-    remove.textContent = 'Delete'
-    remove.disabled = isDeleted
-    remove.addEventListener('click', () => deleteNote(note.id))
-
-    actions.appendChild(claim)
-    actions.appendChild(remove)
-    li.appendChild(actions)
-    return li
-  })
-  notesList.replaceChildren.apply(notesList, rows)
+  const open = notes.filter((note) => note && note.deleted !== true)
+  const visible = filter === '全部' ? open : open.filter((note) => noteState(note) === filter)
+  edNotesCount.textContent = visible.length + ' 条'
+  if (visible.length === 0) {
+    notesList.replaceChildren(node('li', 'hint', filter === '全部' ? '还没有批注。' : '这个筛选下没有批注。'))
+    return
+  }
+  notesList.replaceChildren.apply(notesList, visible.map(noteCard))
 }
 
 function renderRerender() {
@@ -735,35 +883,35 @@ function renderRerender() {
   const products = Array.isArray(lastRerender.products) ? lastRerender.products : []
   const affectedSet = new Set(Array.isArray(lastRerender.affected) ? lastRerender.affected : [])
   const items = products.map((product) => {
-    const li = document.createElement('li')
-    li.className = 'rerender-row'
-    const kind = affectedSet.has(product.shot) ? 'rerender' : 'untouched'
+    const kind = affectedSet.has(product.shot) ? '重渲' : '不动'
     const digest = product.sha256 ? product.sha256.slice(0, 12) : '—'
-    li.textContent = product.shot + ' · ' + kind + ' · ' + digest
-    return li
+    return node('li', 'rerender-row', product.shot + ' · ' + kind + ' · ' + digest)
   })
   rerenderList.replaceChildren.apply(rerenderList, items)
 }
 
 function render() {
+  renderConflicts()
+  renderFilters()
   if (!value) {
-    editorPhase.textContent = 'Empty'
-    documentSummary.textContent = 'No document loaded.'
-    renderConflicts()
+    editorPhase.textContent = '空文档'
+    edRate.textContent = '—'
     shotsList.replaceChildren()
     notesList.replaceChildren()
+    deletedSection.hidden = true
+    previewMedia.replaceChildren(statePlate('还没有载入文档'))
+    previewCaption.textContent = ''
     renderRerender()
     return
   }
-  const shots = shotsOf(value)
+
   const notes = notesOf(value)
-  const next = nextNoteNumber(value)
-  editorPhase.textContent = conflicts.length > 0 ? 'Conflict' : 'Ready'
-  documentSummary.textContent =
-    shots.length + ' shots · ' + notes.length + ' notes · nextNote ' + next
-  renderConflicts()
+  const { total } = renderSummary(value)
+  editorPhase.textContent = conflicts.length > 0 ? '有冲突' : total === 0 ? '还没有镜头' : '已载入'
   renderShots(value)
   renderNotes(value)
+  renderDeleted(notes)
+  renderPreview(value)
   renderRerender()
 
   if (!autoNoteMediaRequested) {
@@ -777,6 +925,8 @@ function render() {
     diskPictureRequested = true
     void refreshDiskPicture()
   }
+  // A dot with no words beside it reads as a panel whose status never arrived.
+  if (editorNote.textContent === '') editorNote.textContent = '就绪'
 }
 
 // --- session boot ------------------------------------------------------------------------------
@@ -813,11 +963,17 @@ function handleMerge(base, outside, mine) {
 
 noteAddButton.addEventListener('click', addNote)
 rerenderPlanButton.addEventListener('click', () => void runRerenderPlan())
+for (const entry of FILTERS) {
+  entry.button.addEventListener('click', () => {
+    filter = entry.value
+    render()
+  })
+}
 
 async function boot() {
   if (!orca || !orca.document || typeof orca.document.session !== 'function') {
-    editorPhase.textContent = 'Unavailable'
-    setError('This frame has no document session.')
+    editorPhase.textContent = '不可用'
+    setError('这个框架没有文档会话，审片台打不开。')
     return
   }
   try {
@@ -839,8 +995,9 @@ async function boot() {
     }
     render()
   } catch (error) {
-    editorPhase.textContent = 'Error'
-    setError((error && error.message) || 'Could not open review document.')
+    editorPhase.textContent = '打不开'
+    setError('审片台载入失败 · ' + ((error && error.code) || (error && error.message) || 'error'))
+    return
   }
 }
 

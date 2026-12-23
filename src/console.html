@@ -1,96 +1,152 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Video Studio</title>
     <link rel="stylesheet" href="./skeleton.css" />
   </head>
-  <body>
-    <header class="head">
-      <h1>Video Studio</h1>
-      <button id="refresh" class="refresh" type="button">Refresh</button>
-    </header>
-
-    <!-- Spec §4.10: five Tabs, drawn once each, in this order. Nothing behind them yet at M0. -->
-    <nav class="tabs" role="tablist" aria-label="Console sections">
+  <body data-frame="console">
+    <!-- Four everyday places plus the gear: 概览 / 流程 / 队列 / 验收, and 设置 behind the icon.
+         The gear is a Tab like the others, so arrow keys reach it and `aria-selected` says which
+         one is showing; it only looks different. -->
+    <nav class="nav" role="tablist" aria-label="工作台分区">
       <button
-        class="tab"
+        class="nav-tab"
         type="button"
         role="tab"
-        id="tab-episodes"
-        data-tab="episodes"
-        aria-controls="panel-episodes"
+        id="tab-overview"
+        data-tab="overview"
+        aria-controls="panel-overview"
         aria-selected="true"
-      >Episodes</button>
+      >概览</button>
       <button
-        class="tab"
+        class="nav-tab"
         type="button"
         role="tab"
         id="tab-pipeline"
         data-tab="pipeline"
         aria-controls="panel-pipeline"
         aria-selected="false"
-      >Pipeline</button>
+      >流程</button>
       <button
-        class="tab"
+        class="nav-tab"
         type="button"
         role="tab"
         id="tab-queue"
         data-tab="queue"
         aria-controls="panel-queue"
         aria-selected="false"
-      >Queue</button>
+      >队列</button>
       <button
-        class="tab"
+        class="nav-tab"
         type="button"
         role="tab"
         id="tab-acceptance"
         data-tab="acceptance"
         aria-controls="panel-acceptance"
         aria-selected="false"
-      >Acceptance</button>
+      >验收</button>
       <button
-        class="tab"
+        class="nav-gear"
         type="button"
         role="tab"
         id="tab-settings"
         data-tab="settings"
         aria-controls="panel-settings"
         aria-selected="false"
-      >Settings</button>
+        aria-label="设置"
+        title="设置"
+      >
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3.1" />
+          <path d="M19.1 14.6a1.6 1.6 0 0 0 .3 1.8l.1.1a1.9 1.9 0 1 1-2.7 2.7l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5v.3a1.9 1.9 0 1 1-3.8 0v-.2a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a1.9 1.9 0 1 1-2.7-2.7l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3.4a1.9 1.9 0 1 1 0-3.8h.2a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a1.9 1.9 0 1 1 2.7-2.7l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 1-1.5V3.4a1.9 1.9 0 1 1 3.8 0v.2a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a1.9 1.9 0 1 1 2.7 2.7l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5 1h.3a1.9 1.9 0 1 1 0 3.8h-.2a1.6 1.6 0 0 0-1.5 1z" />
+        </svg>
+      </button>
     </nav>
 
-    <main class="stage">
+    <main class="content" id="console-content">
+      <!-- ── 概览 ─────────────────────────────────────────────────────────────────────────── -->
       <section
-        class="panel"
+        class="view"
         role="tabpanel"
-        id="panel-episodes"
-        data-tab="episodes"
-        aria-labelledby="tab-episodes"
+        id="panel-overview"
+        data-tab="overview"
+        aria-labelledby="tab-overview"
         tabindex="0"
       >
-        <div class="empty" id="episodes-empty">
-          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
-            <rect x="3" y="5" width="18" height="14" rx="2.5" />
-            <path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none" />
-          </svg>
-          <h2>No Episodes yet</h2>
-          <p>An Episode is one video, from script to delivery. Its Episode Descriptor points at the material and records the Stage State of each Stage. None has been created yet, so the list is empty.</p>
-          <p class="next">Next: create an Episode, and its Preset and Stages appear here.</p>
+        <!-- Three states, kept apart on purpose: nothing configured, configured but nothing found,
+             and the Episodes a scan really produced. Only the last one shows 下一步. -->
+        <div id="onboarding" hidden>
+          <div class="intro">
+            <h1>开始使用</h1>
+            <p>三步把项目接进来。扫描是只读的，不会动你的文件。</p>
+          </div>
+          <ol class="steps" aria-label="三步引导">
+            <li class="step card">
+              <span class="step-n" aria-hidden="true">1</span>
+              <span class="step-t">指定项目目录</span>
+              <span class="step-d">在下面填入存放各期视频的文件夹</span>
+            </li>
+            <li class="step card">
+              <span class="step-n" aria-hidden="true">2</span>
+              <span class="step-t">一键只读扫描</span>
+              <span class="step-d">插件只读取目录结构，不写入、不改名、不删除</span>
+            </li>
+            <li class="step card">
+              <span class="step-n" aria-hidden="true">3</span>
+              <span class="step-t">选择要制作的期数</span>
+              <span class="step-d">扫描到几期，就从几期里挑一期开工</span>
+            </li>
+          </ol>
+          <div class="card card-pad">
+            <label class="field-label" for="onboarding-input">项目文件夹</label>
+            <input
+              class="input"
+              id="onboarding-input"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="存放各期视频的文件夹，例如 ~/Projects/videos"
+            />
+            <div class="row">
+              <button class="btn btn-ghost btn-sm" id="onboarding-save" type="button">保存</button>
+              <button class="btn btn-primary btn-sm" id="onboarding-scan" type="button">只读扫描</button>
+            </div>
+            <p class="micro faint">扫描只读取目录结构，不写入、不改名、不删除。</p>
+            <p class="micro" id="onboarding-note" role="status"></p>
+          </div>
+          <div class="empty">
+            <span class="empty-t">已找到 0 期</span>
+            <span class="empty-d">填好上面的路径后点一次「只读扫描」，找到的期数会出现在这里。</span>
+          </div>
         </div>
 
-        <!-- Spec §4.8.2: what a read-only scan of the projects folder found. The empty state
-             above stays until an index exists, so "not scanned yet" and "nothing there" differ. -->
-        <div class="episodes" id="episodes-live" hidden>
-          <p class="reading" id="episodes-root"></p>
-          <ul class="episodes-list" id="episodes-list" aria-label="Episodes"></ul>
-          <p class="episodes-note" id="episodes-note" role="status"></p>
+        <div id="overview-live" hidden>
+          <div class="next-card">
+            <span class="next-k">下一步</span>
+            <span class="next-t" id="overview-next-title"></span>
+            <span class="next-s" id="overview-next-sub"></span>
+            <button class="btn btn-primary btn-block" id="overview-next" type="button">开始</button>
+          </div>
+          <div class="sec-head">
+            <h2>我的期数</h2>
+            <span class="sec-count" id="overview-count"></span>
+          </div>
+          <ul class="episodes" id="overview-list" aria-label="我的期数"></ul>
+          <p class="hint">扫描只读取目录结构，不会改动你的文件。</p>
+        </div>
+
+        <div class="empty" id="overview-empty" hidden>
+          <span class="empty-t">已找到 0 期</span>
+          <span class="empty-d" id="overview-empty-detail">这个目录里还没有任何一期视频。</span>
+          <button class="linkbtn" id="overview-empty-settings" type="button">换个目录</button>
         </div>
       </section>
 
+      <!-- ── 流程 ─────────────────────────────────────────────────────────────────────────── -->
       <section
-        class="panel"
+        class="view"
         role="tabpanel"
         id="panel-pipeline"
         data-tab="pipeline"
@@ -98,20 +154,28 @@
         tabindex="0"
         hidden
       >
-        <div class="empty">
-          <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-            <path d="M5 7h6M5 12h10M5 17h4" />
-            <circle cx="16" cy="7" r="1.6" />
-            <circle cx="18" cy="17" r="1.6" />
-          </svg>
-          <h2>No Stage to show</h2>
-          <p>Pipeline follows one Episode's Stages: each Stage State, its input fingerprint, and why it is Blocked or Stale. No Episode exists yet, so there is nothing to follow.</p>
-          <p class="next">Next: open an Episode, and its Stage States and fingerprints land here.</p>
+        <div class="empty" id="pipeline-empty">
+          <span class="empty-t">还没选期数</span>
+          <span class="empty-d">九步流程属于某一期。先在概览里点一期，它的步骤就会排在这里。</span>
+          <button class="linkbtn" id="pipeline-go-overview" type="button">去概览选一期</button>
+        </div>
+
+        <div id="pipeline-live" hidden>
+          <div class="ep-bar">
+            <div class="ep-bar-main">
+              <span class="ep-bar-title" id="pipeline-bar-title"></span>
+              <span id="pipeline-bar-badge"></span>
+            </div>
+            <button class="btn btn-ghost btn-sm" id="pipeline-switch" type="button">切换期数</button>
+          </div>
+          <ol class="timeline" id="pipeline-timeline" aria-label="九步流程"></ol>
+          <p class="micro" id="pipeline-note" role="status"></p>
         </div>
       </section>
 
+      <!-- ── 队列 ─────────────────────────────────────────────────────────────────────────── -->
       <section
-        class="panel"
+        class="view"
         role="tabpanel"
         id="panel-queue"
         data-tab="queue"
@@ -119,34 +183,23 @@
         tabindex="0"
         hidden
       >
-        <div class="queue-panel">
-          <!-- Spec §4.10: the machine-level Ports, their Jobs and the two guards that keep them
-               apart. The empty state is what a person sees until the first Job is asked for. -->
-          <div class="empty" id="queue-empty">
-            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
-              <path d="M12 4 4 8.5l8 4.5 8-4.5z" />
-              <path d="M4 13l8 4.5 8-4.5" />
-            </svg>
-            <h2>Queue is empty</h2>
-            <p>A Job waits here until its Port is free. One Job runs at a time per Port, so two GPU Jobs never bill at once. No Stage has queued a Job yet.</p>
-            <p class="next">Next: run a Stage, and its Job shows up here with Cancel and a copyable manual command.</p>
-          </div>
-
-          <div class="queue" id="queue-live" hidden>
-            <p class="reading" id="queue-reading"></p>
-            <div class="ports" aria-label="Ports">
-              <p class="port"><span class="port-label">TTS</span><span class="port-slot" id="queue-port-tts">free</span></p>
-              <p class="port"><span class="port-label">GPU</span><span class="port-slot" id="queue-port-avatar-gpu">free</span></p>
-            </div>
-            <ul class="jobs" id="queue-jobs" aria-label="Jobs"></ul>
-          </div>
-
-          <p class="queue-note" id="queue-note" role="status"></p>
+        <div class="ports" id="queue-ports" aria-label="槽位"></div>
+        <div class="sec-head">
+          <h2>任务</h2>
+          <span class="sec-count" id="queue-count"></span>
         </div>
+        <div class="empty" id="queue-empty">
+          <span class="empty-t">队列是空的</span>
+          <span class="empty-d">还没有哪一步排出任务。跑一步之后，它会带着进度和取消按钮出现在这里。</span>
+        </div>
+        <ul class="jobs" id="queue-jobs" aria-label="任务"></ul>
+        <p class="hint">同一时间每个槽位只跑一个任务，两个 GPU 任务不会同时计费。</p>
+        <p class="micro" id="queue-note" role="status"></p>
       </section>
 
+      <!-- ── 验收 ─────────────────────────────────────────────────────────────────────────── -->
       <section
-        class="panel"
+        class="view"
         role="tabpanel"
         id="panel-acceptance"
         data-tab="acceptance"
@@ -154,52 +207,59 @@
         tabindex="0"
         hidden
       >
-        <div class="acceptance-panel">
-          <!-- Spec §4.10's Acceptance Tab: the machine Gates with their readings and evidence, the
-               items only a person can sign, the frames the Review Desk plays, and the one click that
-               takes a person there. Nothing here is written into the Episode. -->
-          <!-- Spec §4.7.1: the one line a person has to see whether or not an Episode has reached
-               Acceptance — how many of the Preset's red lines are no longer being enforced. -->
-          <p class="relaxed" id="acceptance-relaxed" role="status"></p>
+        <div class="empty" id="acceptance-empty">
+          <span class="empty-t">还没有验收</span>
+          <span class="empty-d">验收要等某一期跑完九个步骤。跑完之后，机器门禁和你需要签收的项目会排在这里。</span>
+        </div>
 
-          <div class="empty" id="acceptance-empty">
-            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 4l7 3v5c0 4-3 6.5-7 8-4-1.5-7-4-7-8V7z" />
-              <path d="M9 12l2 2 4-4" />
-            </svg>
-            <h2>No Acceptance yet</h2>
-            <p>Acceptance pairs the Gates a machine judges with the items a person signs off on, for one Episode. No Episode has reached Acceptance yet.</p>
-            <p class="next">Next: finish an Episode's Stages, and its Gate readings and review items land here.</p>
-          </div>
-
-          <div class="acceptance" id="acceptance-live" hidden>
-            <p class="verdict" id="acceptance-verdict" role="status"></p>
-            <p class="reading" id="acceptance-episode"></p>
-            <p class="reading" id="acceptance-reading"></p>
-
-            <!-- The person's half first: what to sign, what to look at, and the way to the desk.
-                 Six Gate cards are reference detail, so they follow rather than push these out of
-                 reach in a sidebar that is only about a thousand pixels tall. -->
-            <h2 class="section-title">Human review</h2>
-            <ul class="review-items" id="acceptance-review" aria-label="Human review items"></ul>
-
-            <h2 class="section-title">Frames</h2>
-            <div class="frames" id="acceptance-frames" aria-label="Frames"></div>
-
-            <div class="acceptance-actions">
-              <button type="button" class="action" id="acceptance-rerun">Rerun Gates</button>
-              <button type="button" class="action" id="acceptance-desk">Open Review Desk</button>
+        <div id="acceptance-live" hidden>
+          <section class="verdict" id="acceptance-verdict">
+            <div class="verdict-top">
+              <span class="verdict-k">验收结论</span>
+              <span id="acceptance-verdict-badge"></span>
             </div>
-            <p class="acceptance-note" id="acceptance-note" role="status"></p>
+            <span class="verdict-t" id="acceptance-verdict-title"></span>
+            <span class="verdict-s" id="acceptance-verdict-sub"></span>
+            <button class="btn btn-primary btn-block" id="acceptance-verdict-action" type="button">开始签收</button>
+          </section>
 
-            <h2 class="section-title">Machine Gates</h2>
-            <ul class="gates" id="acceptance-gates" aria-label="Gates"></ul>
+          <div class="relaxed quiet" id="acceptance-relaxed">
+            <span class="relaxed-t" id="acceptance-relaxed-text"></span>
+            <button class="linkbtn" id="acceptance-relaxed-link" type="button" hidden>查看</button>
           </div>
+
+          <div class="sec-head">
+            <h2>人工签收</h2>
+            <span class="sec-count" id="acceptance-review-count"></span>
+          </div>
+          <ul class="review-items" id="acceptance-review" aria-label="人工签收"></ul>
+
+          <div class="sec-head">
+            <h2>关键帧</h2>
+            <span class="sec-count" id="acceptance-frames-count"></span>
+          </div>
+          <div class="frames" id="acceptance-frames" aria-label="关键帧"></div>
+
+          <div class="sec-head">
+            <h2>机器门禁</h2>
+            <span class="sec-count" id="acceptance-gates-count"></span>
+          </div>
+          <ul class="gates" id="acceptance-gates" aria-label="机器门禁"></ul>
+
+          <details class="tech" id="acceptance-tech">
+            <summary>技术详情（脚本、哈希、临时路径）</summary>
+            <div class="tech-body" id="acceptance-tech-body"></div>
+          </details>
+
+          <button class="btn btn-ghost btn-block" id="acceptance-desk" type="button">打开 Review Desk</button>
+          <p class="hint center" id="acceptance-desk-hint"></p>
+          <p class="micro" id="acceptance-note" role="status"></p>
         </div>
       </section>
 
+      <!-- ── 设置 ─────────────────────────────────────────────────────────────────────────── -->
       <section
-        class="panel"
+        class="view"
         role="tabpanel"
         id="panel-settings"
         data-tab="settings"
@@ -207,78 +267,97 @@
         tabindex="0"
         hidden
       >
-        <div class="settings-panel">
-          <div id="mcp-conflict-banner" class="mcp-banner" role="alert" hidden>
-            <strong class="mcp-banner-title" id="mcp-conflict-title">MCP port conflict</strong>
-            <p class="mcp-banner-detail" id="mcp-conflict-detail"></p>
-            <p class="mcp-banner-hint" id="mcp-conflict-hint"></p>
-          </div>
-
-          <!-- Spec §4.8.2: the projects folder a person points the plugin at. Save writes the
-               setting; Scan only reads the folder, so nothing is ever written into it (ADR-0011). -->
-          <div class="projects-root" id="settings-root-panel">
-            <h2 class="section-title" id="projects-root-title">Projects root</h2>
-            <label class="field-label" for="projects-root-input">Projects folder</label>
+        <section class="group">
+          <h2 class="group-t">项目目录</h2>
+          <div class="card card-pad">
+            <label class="field-label" for="settings-root-input">项目文件夹</label>
             <input
-              class="field-input"
-              id="projects-root-input"
+              class="input"
+              id="settings-root-input"
               type="text"
               spellcheck="false"
               autocomplete="off"
-              placeholder="a folder that holds one Episode per subfolder"
+              placeholder="存放各期视频的文件夹"
             />
-            <div class="field-actions">
-              <button class="action" id="projects-root-save" type="button">Save</button>
-              <button class="action" id="projects-root-scan" type="button">Scan (read-only)</button>
+            <div class="row">
+              <button class="btn btn-ghost btn-sm" id="settings-root-save" type="button">保存</button>
+              <button class="btn btn-primary btn-sm" id="settings-root-scan" type="button">只读扫描</button>
             </div>
-            <p class="reading" id="projects-root-source"></p>
-            <p class="reading" id="projects-root-scan-note"></p>
-            <p class="redline-note" id="projects-root-note" role="status"></p>
+            <p class="micro" id="settings-root-source"></p>
+            <p class="micro faint">切换路径后需要重新扫描；扫描只读取目录结构，不写入任何文件。</p>
+            <p class="micro" id="settings-root-scan-note"></p>
+            <p class="micro" id="settings-root-note" role="status"></p>
           </div>
+        </section>
 
-          <!-- Spec §4.7.1's 红线区: what the four hooks refuse and what they only warn about, the
-               Preset's rules with the switch each one has, the attempts the observation hook
-               recorded, and the boundary sentence that keeps a person from mistaking this for a
-               sandbox. H1–H4 and S1–S3 have no switch here because they have none anywhere. -->
-          <div class="redlines" id="settings-redlines">
-            <h2 class="section-title" id="redlines-title">Red lines</h2>
-            <p class="boundary" id="redline-boundary"></p>
+        <section class="group">
+          <h2 class="group-t">预设（Preset）</h2>
+          <div class="card card-pad">
+            <div class="preset-top">
+              <span class="preset-name" id="preset-name">—</span>
+              <span class="preset-ver" id="preset-version"></span>
+              <span id="preset-badge"></span>
+            </div>
+            <p class="micro" id="preset-counts"></p>
+            <ul class="micro faint" id="preset-issues"></ul>
+          </div>
+        </section>
+
+        <section class="group">
+          <h2 class="group-t">MCP 服务</h2>
+          <div id="mcp-service">
+            <div class="card card-pad" id="mcp-running">
+              <div class="svc-top">
+                <span class="svc-addr" id="mcp-address">127.0.0.1:4739</span>
+                <span class="svc-state" id="mcp-state"><span class="dot dot-ok" aria-hidden="true"></span>运行中</span>
+              </div>
+              <p class="micro faint">Agent 通过这个地址调用视频工具。</p>
+            </div>
+
+            <div class="conflict" id="mcp-conflict-banner" role="alert" hidden>
+              <span class="conflict-t" id="mcp-conflict-title">端口被占用</span>
+              <ol class="conflict-steps" id="mcp-conflict-steps">
+                <li>结束占用该端口的进程</li>
+                <li>确认没有其它实例在跑</li>
+                <li>重试连接</li>
+              </ol>
+              <p class="micro" id="mcp-conflict-detail"></p>
+              <p class="conflict-note">插件不会自动抢占端口，也不会替你杀进程；它只报告谁占着这个端口。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="group">
+          <h2 class="group-t">安全红线</h2>
+          <div class="card card-pad">
+            <p class="boundary" id="redline-boundary">这是安全网，不是沙箱。</p>
             <p class="boundary-note" id="redline-save-scope"></p>
-
-            <h3 class="group-title">Hard red lines · refuse</h3>
-            <ul class="rules" id="redline-hard" aria-label="Hard red lines"></ul>
-
-            <h3 class="group-title">Soft red lines · warn only</h3>
-            <ul class="rules" id="redline-soft" aria-label="Soft red lines"></ul>
-
-            <h3 class="group-title">Preset red lines</h3>
-            <ul class="rules" id="redline-preset" aria-label="Preset red lines"></ul>
-
-            <h3 class="group-title">Observed tool calls</h3>
-            <ul class="audit" id="redline-audit" aria-label="Observed tool calls"></ul>
-
-            <p class="reading" id="redline-cache"></p>
-            <p class="redline-note" id="redline-note" role="status"></p>
           </div>
 
-          <div class="empty">
-            <svg class="glyph" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
-              <path d="M4 8h16M4 16h16" />
-              <circle cx="9" cy="8" r="2" />
-              <circle cx="15" cy="16" r="2" />
-            </svg>
-            <h2>Nothing configured yet</h2>
-            <p>Settings holds the Preset list, where Episodes live, and this console's defaults. This build reads none of them yet.</p>
-            <p class="next">Next: add a Preset, and its Theme, Gates and Port bindings show up here.</p>
-          </div>
-        </div>
+          <h3 class="group-t">硬拦截 · 拒绝执行</h3>
+          <ul class="rules" id="redline-hard" aria-label="硬拦截"></ul>
+
+          <h3 class="group-t">软警告 · 只提示</h3>
+          <ul class="rules" id="redline-soft" aria-label="软警告"></ul>
+
+          <h3 class="group-t">预设规则 · 可开关</h3>
+          <ul class="rules" id="redline-preset" aria-label="预设规则"></ul>
+
+          <h3 class="group-t">观察到的工具调用</h3>
+          <ul class="audit" id="redline-audit" aria-label="观察到的工具调用"></ul>
+
+          <p class="micro faint" id="redline-cache"></p>
+          <p class="micro" id="redline-note" role="status"></p>
+        </section>
       </section>
     </main>
 
-    <footer class="foot">
-      <span id="worker-dot" class="dot"></span>
-      <span id="worker">Starting the worker…</span>
-      <span id="note" class="note" role="status"></span>
+    <!-- One dot and one sentence. A real problem replaces 就绪 with a sentence a person can press
+         to be taken to the Tab that shows it; the debug counters never reach here. -->
+    <footer class="footbar" id="foot">
+      <span class="dot" id="foot-dot" aria-hidden="true"></span>
+      <span id="foot-text" role="status">正在连接后台…</span>
+      <button class="footlink" id="foot-link" type="button" hidden></button>
     </footer>
 
     <script src="./console.js"></script>

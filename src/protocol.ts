@@ -6,6 +6,7 @@ import type { DescriptorMigrateAnswer, DescriptorReadAnswer, DescriptorWriteAnsw
 import type { AuditEntry, RedLine } from './hooks.ts'
 import type { IndexCorrectAnswer, IndexKind, IndexListAnswer, IndexScanAnswer } from './index.ts'
 import type { McpServerStatus } from './mcp-server.ts'
+import type { PresetAnswer } from './preset.ts'
 import type {
   PlanAnswer,
   PlanInput,
@@ -43,10 +44,12 @@ import type {
 } from './stages.ts'
 
 /**
- * The five places the console shows, in the order it draws them (Spec §4.10). M0 answers every one
- * with an empty state; a name outside this list is not a Tab this build draws.
+ * The places the console shows, in the order it draws them. 概览 replaced the old `episodes` name
+ * when the console was redesigned (Item 94): it is the one word a person reads for 「这一期做到哪了」,
+ * and the four everyday Tabs stay one word each so they fit a 360px sidebar on one line. 设置 is the
+ * fifth, drawn as the gear. A name outside this list is not a Tab this build draws.
  */
-export type ConsoleTab = 'episodes' | 'pipeline' | 'queue' | 'acceptance' | 'settings'
+export type ConsoleTab = 'overview' | 'pipeline' | 'queue' | 'acceptance' | 'settings'
 
 /**
  * The Settings Tab's red-line area (Spec §4.7.1, T6): the rules compiled into the plugin, the
@@ -90,15 +93,23 @@ export type ProjectsRootAnswer = {
   source: ProjectsRootSource
 }
 
+/**
+ * The Episode the console is on (Item 94). `stage.status` and `acceptance.get` both want a `dir`,
+ * and before this the console had no way to remember which Episode a person picked: it followed
+ * whichever one the index listed first. This is that pick, kept in `storage:own` like `console.tab`.
+ */
+export type ConsoleEpisode = { slug: string; dir: string }
+
 declare module 'orca' {
   interface PluginRequests {
     /** Which start this worker is, read from storage. The console shows it as its liveness proof. */
     'status.get': { output: { activationCount: number } }
 
     /**
-     * The Tab a person left the console on, read from storage on every open and refresh, so a fresh
-     * worker or a reopened panel draws the same place. `episodes` answers when nothing is stored or
-     * the stored name is one this build does not draw.
+     * The Tab a person left the console on, read from storage on every open, so a fresh worker or
+     * a reopened panel draws the same place. `overview` answers when nothing is stored or the
+     * stored name is one this build does not draw — including `episodes`, the name build 0.1.0
+     * used, which is now a Tab this console does not have.
      */
     'console.tab.get': { output: { tab: ConsoleTab } }
 
@@ -107,6 +118,31 @@ declare module 'orca' {
      * draw, so a stray caller cannot leave the console on a Tab it cannot reopen.
      */
     'console.tab.set': { input: { tab: ConsoleTab }; output: { tab: ConsoleTab } }
+
+    /**
+     * The Episode a person is following, read from storage on every open. `null` until someone picks
+     * one — which is not the same fact as 「the first Episode in the index」, so an untouched console
+     * starts on the Overview rather than silently following an Episode nobody chose.
+     */
+    'console.episode.get': { input: Record<string, never>; output: ConsoleEpisode | null }
+
+    /**
+     * Remembers the Episode a person picked (Overview → 流程, or the Pipeline Tab's 切换期数). A
+     * `slug` that is not kebab-case or a `dir` that is empty is refused with `invalid_params`: this
+     * value is handed back to `stage.status`, so it may not be anything a caller typed.
+     */
+    'console.episode.set': {
+      input: { slug: string; dir: string }
+      output: ConsoleEpisode
+    }
+
+    /**
+     * The Preset this build ships, scanned from its own folder (Item 94's Settings Tab card): its
+     * name and version, whether every file it names was found and parsed, and how many Gates,
+     * templates and red lines it declares. `null` when there is no Preset to report — which is a
+     * different fact from a Preset that failed, and the console draws them differently.
+     */
+    'preset.get': { input: Record<string, never>; output: PresetAnswer | null }
 
     /**
      * The projects root the Settings Tab shows (Spec §4.8.2): the path a person saved, the one an
