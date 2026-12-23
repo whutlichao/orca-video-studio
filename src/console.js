@@ -145,11 +145,30 @@ const STAGE_NOTE = {
   running: '进行中',
   blocked: '阻塞'
 }
-/** Which Chinese badge an Episode's overall footing gets, and in what tone. */
+/**
+ * The tone each Stage State's badge wears. Seven entries for seven states, because a Stage badge
+ * that falls back to `neutral` is a finished Stage that reads as one nobody started.
+ * `run` is this file's accent tone: `.badge-run` paints `--ovs-accent`, the host blue.
+ */
+const STAGE_TONE = {
+  pending: 'neutral',
+  running: 'run',
+  succeeded: 'ok',
+  blocked: 'warn',
+  stale: 'warn',
+  failed: 'danger',
+  skipped: 'neutral'
+}
+/**
+ * Which Chinese badge an Episode's overall footing gets, and in what tone. These are Episode-level
+ * states decided by `stateOf`, not Stage states — a Place that indexes this table with a Stage
+ * state is looking up a key that is not here.
+ */
 const EPISODE_STATE = {
   blocked: { label: '阻塞', tone: 'warn' },
   failed: { label: '失败', tone: 'danger' },
   running: { label: '进行中', tone: 'run' },
+  stale: { label: '待重跑', tone: 'warn' },
   review: { label: '待验收', tone: 'warn' },
   pending: { label: '未开始', tone: 'neutral' },
   done: { label: '已完成', tone: 'ok' }
@@ -204,13 +223,6 @@ function badge(tone, text) {
 /** A chip, which is the same idea with a rounder shape. */
 function chip(className, text) {
   return node('span', `chip ${className}`, text)
-}
-
-/** The last path segment of a folder, for a heading that has to fit 360px. */
-function folderName(path) {
-  const trimmed = String(path ?? '').replace(/\/+$/, '')
-  const cut = trimmed.lastIndexOf('/')
-  return cut === -1 ? trimmed : trimmed.slice(cut + 1)
 }
 
 /** `root` + `slug`, POSIX style: the index keeps no `dir`, so the folder is named from its parts. */
@@ -321,7 +333,9 @@ function stateOf(stages) {
   if (states.includes('running')) return 'running'
   const unfinished = states.filter((state) => state !== 'succeeded' && state !== 'skipped')
   if (unfinished.length === 0) return states.includes('succeeded') ? 'review' : 'done'
-  if (states.includes('stale')) return 'pending'
+  // 待重跑 outranks 未开始: a Stage with a good run behind it is not new work, and the timeline
+  // below already offers it as the next thing to do (`currentStageIndex` orders it the same way).
+  if (states.includes('stale')) return 'stale'
   return 'pending'
 }
 
@@ -395,7 +409,7 @@ function recommendation(entries) {
   for (const entry of entries) {
     const stages = stagesOf(entry)
     const state = stateOf(stages)
-    const order = { blocked: 0, failed: 1, running: 2, pending: 3, review: 4, done: 5 }[state] ?? 6
+    const order = { blocked: 0, failed: 1, running: 2, stale: 3, pending: 4, review: 5, done: 6 }[state] ?? 7
     ranked.push({ entry, stages, state, order })
   }
   ranked.sort((left, right) => left.order - right.order)
@@ -534,7 +548,7 @@ function stageRow(row, index2, isCurrent) {
   const body = node('span', 'tl-body')
   const head = node('span', 'tl-head')
   head.appendChild(node('span', 'tl-name', `${index2 + 1}. ${STAGE_LABEL[row.name] ?? row.name}`))
-  head.appendChild(badge(EPISODE_STATE[state]?.tone ?? 'neutral', STAGE_NOTE[state] ?? state))
+  head.appendChild(badge(STAGE_TONE[state] ?? 'neutral', STAGE_NOTE[state] ?? state))
   body.appendChild(head)
   body.appendChild(node('span', 'tl-en', row.name))
   body.appendChild(node('span', 'tl-note', stageNote(row)))

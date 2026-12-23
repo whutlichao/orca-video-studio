@@ -940,6 +940,10 @@ body[data-frame='editor'] .content {
   display: none;
 }
 
+/* The seven Stage States, keyed by the names `src/stages.ts` actually sends:
+   pending · running · succeeded · blocked · stale · failed · skipped.
+   A selector naming a state the worker never sends is a rule that never paints — the prototype's
+   `done` / `todo` / `review` were exactly that, which is why 已完成 drew a grey dot. */
 .tl[data-st='skipped']::before {
   background: repeating-linear-gradient(var(--ovs-border) 0 3px, transparent 3px 6px);
 }
@@ -960,7 +964,13 @@ body[data-frame='editor'] .content {
   border-radius: 50%;
 }
 
-.tl[data-st='done'] .tl-dot {
+/* 未开始: the plate's default, said out loud so all seven have a rule. */
+.tl[data-st='pending'] .tl-dot {
+  color: var(--ovs-faint);
+  border-color: var(--ovs-border-strong);
+}
+
+.tl[data-st='succeeded'] .tl-dot {
   color: var(--ovs-ok-fg);
   background: var(--ovs-ok);
   border-color: var(--ovs-ok);
@@ -993,7 +1003,6 @@ body[data-frame='editor'] .content {
   }
 }
 
-.tl[data-st='review'] .tl-dot,
 .tl[data-st='blocked'] .tl-dot,
 .tl[data-st='stale'] .tl-dot {
   color: var(--ovs-warn);
@@ -1029,7 +1038,7 @@ body[data-frame='editor'] .content {
   font-weight: 600;
 }
 
-.tl[data-st='todo'] .tl-name,
+.tl[data-st='pending'] .tl-name,
 .tl[data-st='skipped'] .tl-name {
   color: var(--ovs-muted);
   font-weight: 500;
@@ -1054,7 +1063,6 @@ body[data-frame='editor'] .content {
   color: var(--ovs-danger);
 }
 
-.tl[data-st='review'] .tl-note,
 .tl[data-st='blocked'] .tl-note,
 .tl[data-st='stale'] .tl-note {
   color: var(--ovs-warn);

@@ -908,6 +908,123 @@ test('流程 draws nine Stages down one line, in Chinese, with the one button a 
   assert.equal(buttons[0].className.includes('btn-primary'), true)
 })
 
+/** The seven Stage States `src/stages.ts` sends, each with the fields its sentence needs. */
+const SEVEN_STATES = [
+  stage('script', 'succeeded'),
+  stage('voice', 'running', { startedAt: '2026-12-23T09:41:00.000Z' }),
+  stage('lip-sync', 'blocked', {
+    reason: 'human-review',
+    unblockedBy: 'acceptance.approved',
+    since: '2026-12-23T09:13:00.000Z'
+  }),
+  stage('render', 'stale', {
+    lastGoodRunId: 'run-render',
+    staleSince: '2026-12-23T09:00:00.000Z',
+    upstreamChanged: ['voice']
+  }),
+  stage('mix', 'failed', {
+    error: { kind: 'loudness-out-of-range', message: '响度 −12.8 LUFS，超出 −14.5 ±0.55', at: '2026-12-23T09:12:00.000Z' }
+  }),
+  stage('qa', 'skipped', { skipReason: '保留中间产物' }),
+  stage('review', 'pending'),
+  stage('delivery', 'pending'),
+  stage('hygiene', 'pending')
+]
+
+/** The tone each Stage State must wear. `run` is this file's accent: `.badge-run` paints the host blue. */
+const STAGE_TONE_EXPECTED = {
+  succeeded: 'ok',
+  running: 'run',
+  blocked: 'warn',
+  stale: 'warn',
+  failed: 'danger',
+  skipped: 'neutral',
+  pending: 'neutral'
+}
+
+/** The tone badge of one row, read back from the class the stylesheet actually paints. */
+function toneOf(row) {
+  const tag = row.descendants().find((element) => typeof element.className === 'string' && element.className.startsWith('badge badge-'))
+  assert.ok(tag, 'every Stage row carries a tone badge')
+  return tag.className.slice('badge badge-'.length)
+}
+
+test('every Stage State wears its own badge tone, and 已完成 is green rather than grey', async () => {
+  const console = loadConsole({
+    tab: 'pipeline',
+    projectsRoot: { saved: ROOT, effective: ROOT, source: 'settings' },
+    index: {
+      ok: true,
+      index: {
+        root: ROOT,
+        entries: [{ slug: 'ep-states', kind: 'episode', confidence: 'declared', evidence: [], adoptable: true }],
+        counts: { episode: 1 }
+      }
+    },
+    episode: { slug: 'ep-states', dir: ROOT + '/ep-states' },
+    stages: { [ROOT + '/ep-states']: stageAnswer('ep-states', SEVEN_STATES) }
+  })
+  await settle()
+
+  const rows = console.byId.get('pipeline-timeline').children
+  assert.equal(rows.length, 9)
+  // The row says which state it is in `data-st`; the badge says which tone that state wears. The two
+  // used to disagree: the badge fell back to `neutral` for anything the Episode table did not list,
+  // so a finished Stage drew grey next to a caption that promised green.
+  for (const row of rows) {
+    const state = row.dataset.st
+    assert.equal(toneOf(row), STAGE_TONE_EXPECTED[state], `${state} must wear its own tone`)
+  }
+  const labels = rows.map((row) => row.textContent)
+  assert.match(labels[0], /已完成/)
+  assert.match(labels[6], /未开始/)
+  assert.equal(toneOf(rows[0]), 'ok', '已完成 is the ok tone')
+})
+
+test('the stylesheet keys the timeline on the same seven names the script writes', () => {
+  // A selector naming a state the worker never sends is a rule that never paints. `done`, `todo`
+  // and `review` were the prototype's names, and three dead rules are exactly how 已完成 lost its
+  // green dot while its caption still said 绿色已完成.
+  for (const state of Object.keys(STAGE_TONE_EXPECTED)) {
+    assert.ok(css.includes(`[data-st='${state}']`), `skeleton.css must style [data-st='${state}']`)
+  }
+  assert.doesNotMatch(css, /\[data-st='done'\]/, 'no rule may key on a name the script never writes')
+  assert.doesNotMatch(css, /\[data-st='todo'\]/)
+  assert.doesNotMatch(css, /\[data-st='review'\]/, 'review is an Episode state, not a Stage one')
+
+  // The reported symptom, pinned: the succeeded dot is painted with the ok token.
+  const succeededDot = /\.tl\[data-st='succeeded'\] \.tl-dot \{([\s\S]*?)\}/.exec(css)
+  assert.ok(succeededDot, 'skeleton.css styles the succeeded dot')
+  assert.match(succeededDot[1], /background: var\(--ovs-ok\)/)
+  assert.match(succeededDot[1], /border-color: var\(--ovs-ok\)/)
+})
+
+test('an Episode whose only unfinished Stage is stale reads 待重跑, not 未开始', async () => {
+  const allDone = Object.fromEntries(STAGE_ORDER.map((name) => [name, 'succeeded']))
+  const table = stageRows({ ...allDone, render: 'stale' })
+  const console = loadConsole({
+    projectsRoot: { saved: ROOT, effective: ROOT, source: 'settings' },
+    index: {
+      ok: true,
+      index: {
+        root: ROOT,
+        entries: [{ slug: 'ep-stale', kind: 'episode', confidence: 'declared', evidence: [], adoptable: true }],
+        counts: { episode: 1 }
+      }
+    },
+    stages: { [ROOT + '/ep-stale']: stageAnswer('ep-stale', table) },
+    episode: { slug: 'ep-stale', dir: ROOT + '/ep-stale' }
+  })
+  await settle()
+
+  const row = console.byId.get('overview-list').children[0]
+  assert.match(row.textContent, /待重跑/)
+  assert.doesNotMatch(row.textContent, /未开始/, 'a Stage with a good run behind it is not new work')
+  assert.equal(toneOf(row), 'warn')
+  // The third line agrees with the badge instead of naming the Stage after it.
+  assert.match(row.textContent, /要重跑：渲染/)
+})
+
 test('未选期数时 流程 sends a person back to the Overview instead of drawing an empty timeline', async () => {
   const console = overviewConsole({ episode: null })
   await settle()
@@ -1212,6 +1329,7 @@ function settingsConsole(extra = {}) {
 test('设置 is four groups: 项目目录, 预设, MCP 服务 and 安全红线', async () => {
   const console = settingsConsole()
   await settle()
+  assert.deepEqual(shown(console), ['settings'], 'the gear opens on the Settings panel')
 
   const settingsPanel = page.slice(page.indexOf('id="panel-settings"'), page.indexOf('</main>'))
   const groups = [...settingsPanel.matchAll(/<h2 class="group-t">([^<]+)<\/h2>/g)].map((match) => match[1])
