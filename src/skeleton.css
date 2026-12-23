@@ -1,11 +1,127 @@
-/* The shell the console and the Episode editor share. Colours and fonts come from Orca's theme
-   variables, so light, dark and a theme switch need no extra work here. */
+/* Orca Video Studio — one stylesheet for both frames: the 360px console sidebar and the
+   `.video.json` Review Desk, which is a two-column split from 700px up.
+
+   Colours come only from the `--ovs-*` tokens below. Each token states its value once, for both
+   themes, through `light-dark()`: Orca puts `light` or `dark` on `<html>` together with its own
+   `--orca-*` variables, and that class is what picks the side here. A browser without
+   `light-dark()` keeps the dark value declared just before it, so nothing ever renders unpainted.
+   `data-theme` is honoured too, for the editor and for a person who pins a frame by hand.
+
+   Nothing in this file asks the network: no @import, no remote font, no url() other than the
+   frame's own stylesheet link. */
+
+/* ── tokens ────────────────────────────────────────────────────────────────────────────────── */
+
 :root {
   color-scheme: light dark;
+
+  /* Surfaces. `canvas` is behind the frame, `bg` is the panel, `card` is a raised block. */
+  --ovs-canvas: #16181c;
+  --ovs-canvas: light-dark(#eef0f3, #16181c);
+  --ovs-bg: #1b1e23;
+  --ovs-bg: light-dark(#ffffff, #1b1e23);
+  --ovs-card: #22262c;
+  --ovs-card: light-dark(#f7f8fa, #22262c);
+  --ovs-card-hover: #272b32;
+  --ovs-card-hover: light-dark(#eef1f5, #272b32);
+
+  /* Lines. `strong` is the one that has to survive a screenshot at 1x. */
+  --ovs-border: #31363f;
+  --ovs-border: light-dark(#e3e6ec, #31363f);
+  --ovs-border-strong: #3e444e;
+  --ovs-border-strong: light-dark(#ccd2db, #3e444e);
+
+  /* Text, three tiers: the sentence, the aside, and the footnote. */
+  --ovs-fg: #e8eaee;
+  --ovs-fg: light-dark(#1c2026, #e8eaee);
+  --ovs-muted: #9aa2ad;
+  --ovs-muted: light-dark(#5b6472, #9aa2ad);
+  --ovs-faint: #818a96;
+  --ovs-faint: light-dark(#68727f, #818a96);
+
+  /* Meaning. `accent` is the host blue: what a person presses and what is running. */
+  --ovs-accent: #6ea8fe;
+  --ovs-accent: light-dark(#2563eb, #6ea8fe);
+  --ovs-accent-soft: rgba(110, 168, 254, 0.14);
+  --ovs-accent-soft: light-dark(rgba(37, 99, 235, 0.1), rgba(110, 168, 254, 0.14));
+  --ovs-accent-fg: #0b1220;
+  --ovs-accent-fg: light-dark(#ffffff, #0b1220);
+
+  --ovs-ok: #4ec9a5;
+  --ovs-ok: light-dark(#0f7a5a, #4ec9a5);
+  --ovs-ok-soft: rgba(78, 201, 165, 0.14);
+  --ovs-ok-soft: light-dark(rgba(15, 122, 90, 0.1), rgba(78, 201, 165, 0.14));
+  --ovs-ok-fg: #06231b;
+
+  --ovs-warn: #e0b155;
+  --ovs-warn: light-dark(#8a5a00, #e0b155);
+  --ovs-warn-soft: rgba(224, 177, 85, 0.14);
+  --ovs-warn-soft: light-dark(rgba(162, 106, 0, 0.1), rgba(224, 177, 85, 0.14));
+
+  --ovs-danger: #f0736b;
+  --ovs-danger: light-dark(#c02a25, #f0736b);
+  --ovs-danger-soft: rgba(240, 115, 107, 0.14);
+  --ovs-danger-soft: light-dark(rgba(192, 42, 37, 0.09), rgba(240, 115, 107, 0.14));
+
+  /* Shape. The spacing scale is every value used below, and each one is a multiple of 4. */
+  --ovs-r-card: 10px;
+  --ovs-r-input: 8px;
+  --ovs-r-xs: 6px;
+  --ovs-r-pill: 999px;
+  --ovs-s1: 4px;
+  --ovs-s2: 6px;
+  --ovs-s3: 8px;
+  --ovs-s4: 12px;
+  --ovs-s5: 16px;
+  --ovs-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 10px 30px rgba(0, 0, 0, 0.3);
+  --ovs-shadow: light-dark(
+    0 1px 2px rgba(16, 24, 40, 0.06),
+    0 10px 30px rgba(0, 0, 0, 0.3)
+  );
+
+  /* Type. 11 / 12 / 12.5 / 13 / 15 / 17, one ramp, no other sizes. */
+  --ovs-fs-foot: 11px;
+  --ovs-fs-body: 12px;
+  --ovs-fs-tight: 12.5px;
+  --ovs-fs-lead: 13px;
+  --ovs-fs-title: 15px;
+  --ovs-fs-head: 17px;
+  --ovs-lh: 1.45;
+
+  /* The host's own stack when it provides one; this list is the fallback and the CJK order. */
+  --ovs-font-sans: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif);
+  --ovs-font-mono: var(--orca-font-mono, ui-monospace, SFMono-Regular, 'SF Mono', Menlo, monospace);
 }
 
-* {
+/* The host's theme class, and an explicit `data-theme`, both decide which half of `light-dark()`
+   resolves. `data-theme` is last so a frame that pins one wins over the class around it. */
+html.dark {
+  color-scheme: dark;
+}
+
+html.light {
+  color-scheme: light;
+}
+
+html[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+html[data-theme='light'] {
+  color-scheme: light;
+}
+
+/* ── base ──────────────────────────────────────────────────────────────────────────────────── */
+
+*,
+*::before,
+*::after {
   box-sizing: border-box;
+}
+
+/* A hidden panel or block is hidden even when a class below would give it `display`. */
+[hidden] {
+  display: none !important;
 }
 
 html,
@@ -15,1012 +131,2128 @@ body {
 
 body {
   margin: 0;
-  padding: 14px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-  font-family: var(--orca-font-sans);
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--orca-foreground);
-  background: var(--orca-background);
-}
-
-.head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.head h1 {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
-.phase {
-  flex: none;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-}
-
-/* The small buttons of the page: the header's Refresh, a Job's actions, a review item's Signature
-   and the Acceptance panel's two actions share one shape. */
-.refresh,
-.job-action,
-.review-action,
-.action {
-  font: inherit;
-  font-size: 11px;
-  color: var(--orca-secondary-foreground);
-  background: var(--orca-secondary);
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-  cursor: pointer;
-}
-
-.refresh {
-  flex: none;
-  padding: 3px 8px;
-}
-
-.refresh:hover,
-.job-action:hover,
-.review-action:hover,
-.action:hover {
-  color: var(--orca-accent-foreground);
-  background: var(--orca-accent);
-}
-
-.refresh:focus-visible,
-.job-action:focus-visible,
-.review-action:focus-visible,
-.action:focus-visible {
-  outline: 2px solid var(--orca-ring);
-  outline-offset: 1px;
-}
-
-/* Five Tabs in a 360px sidebar: the row wraps onto a second line rather than truncating a label,
-   and each label stays on one line. No overflow or ellipsis is set, so nothing is cut off. */
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  min-width: 0;
-}
-
-.tab {
-  flex: 0 0 auto;
-  max-width: 100%;
-  padding: 4px 9px;
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-  color: var(--orca-muted-foreground);
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: var(--orca-radius);
-  cursor: pointer;
-}
-
-.tab:hover {
-  color: var(--orca-foreground);
-  background: var(--orca-muted);
-}
-
-.tab[aria-selected='true'] {
-  color: var(--orca-accent-foreground);
-  background: var(--orca-accent);
-  font-weight: 600;
-}
-
-.tab:focus-visible {
-  outline: 2px solid var(--orca-ring);
-  outline-offset: 1px;
-}
-
-.stage {
-  flex: 1;
-  display: flex;
-  min-width: 0;
-}
-
-.panel {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-}
-
-/* Panel layout sets display, so the hidden panel needs to say it is gone. */
-.panel[hidden] {
-  display: none;
-}
-
-/* Same reason inside the Queue Tab: `.empty` and `.queue` set their own display, so the hidden
-   attribute has to outrank them or an empty state draws under a non-empty queue. */
-.queue-panel [hidden] {
-  display: none;
-}
-
-.panel:focus-visible {
-  outline: 2px solid var(--orca-ring);
-  outline-offset: 2px;
-}
-
-.empty {
-  width: min(100%, 340px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 20px 16px;
-  border: 1px dashed var(--orca-border);
-  border-radius: var(--orca-radius);
-  background: var(--orca-card);
-  color: var(--orca-card-foreground);
-  text-align: center;
-}
-
-.empty .glyph {
-  width: 22px;
-  height: 22px;
-  margin-bottom: 2px;
-  color: var(--orca-muted-foreground);
-}
-
-.empty h2 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.empty p {
-  margin: 0;
-  max-width: 34ch;
-  font-size: 12px;
-  color: var(--orca-muted-foreground);
-  overflow-wrap: break-word;
-}
-
-.empty .next {
-  color: var(--orca-foreground);
-}
-
-.empty[hidden] {
-  display: none;
-}
-
-/* The Episodes Tab's read-only list (Spec §4.8.2). `hidden` has to outrank `display: flex`, the
-   same reason the Queue Tab sets it explicitly. */
-.episodes {
-  width: min(100%, 340px);
-  max-height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  min-width: 0;
-  overflow-y: auto;
-}
-
-.episodes[hidden] {
-  display: none;
-}
-
-.episodes-list {
-  list-style: none;
-  margin: 0;
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  min-width: 0;
+  /* The one place a horizontal scrollbar could come from is a long path or hash; never let it. */
+  overflow-x: hidden;
+  background: var(--ovs-bg);
+  color: var(--ovs-fg);
+  font-family: var(--ovs-font-sans);
+  font-size: var(--ovs-fs-body);
+  line-height: var(--ovs-lh);
+  -webkit-font-smoothing: antialiased;
 }
 
-.episode {
-  font-size: 12px;
-  padding: 4px 6px;
-  color: var(--orca-card-foreground);
-  background: var(--orca-card);
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-  overflow-wrap: anywhere;
-}
-
-.episodes-note {
+h1,
+h2,
+h3 {
   margin: 0;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-  overflow-wrap: anywhere;
+  font-weight: 600;
 }
 
-.foot {
+p {
+  margin: 0;
+}
+
+figure {
+  margin: 0;
+}
+
+ul,
+ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+b,
+strong,
+.num,
+.time,
+time,
+.metric,
+code {
+  font-variant-numeric: tabular-nums;
+}
+
+code {
+  font-family: var(--ovs-font-mono);
+  font-size: var(--ovs-fs-foot);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ovs-accent);
+  outline-offset: 2px;
+  border-radius: var(--ovs-s1);
+}
+
+/* Every string on screen is a person's own folder name, note or path: it wraps, never widens. */
+.wrap,
+.ep-title,
+.ep-bar-title,
+.tl-note,
+.job-name,
+.job-note,
+.ri-label,
+.check-k,
+.note-text,
+.del-text,
+.rule-name,
+.rule-match,
+.tech-row span,
+.micro,
+.hint,
+.conflict-note {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* ── shell: nav, scrolling content, one-line footer ───────────────────────────────────────── */
+
+.nav {
+  flex: none;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
+  gap: 2px;
+  padding: var(--ovs-s2) var(--ovs-s3);
+  border-bottom: 1px solid var(--ovs-border);
+  background: var(--ovs-bg);
+}
+
+.nav-tab {
+  flex: none;
+  padding: 5px 9px;
+  font-size: var(--ovs-fs-body);
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--ovs-muted);
+  background: transparent;
+  border: 0;
+  border-radius: var(--ovs-r-xs);
+  cursor: pointer;
+}
+
+.nav-tab:hover {
+  color: var(--ovs-fg);
+  background: var(--ovs-card-hover);
+}
+
+.nav-tab[aria-selected='true'] {
+  color: var(--ovs-accent);
+  background: var(--ovs-accent-soft);
+  font-weight: 600;
+}
+
+.nav-tab[aria-selected='true']:hover {
+  color: var(--ovs-accent);
+}
+
+.nav-gear {
+  margin-left: auto;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--ovs-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--ovs-r-xs);
+  cursor: pointer;
+}
+
+.nav-gear:hover {
+  color: var(--ovs-fg);
+  background: var(--ovs-card-hover);
+  border-color: var(--ovs-border);
+}
+
+.nav-gear[aria-current='page'] {
+  color: var(--ovs-accent);
+  background: var(--ovs-accent-soft);
+}
+
+/* The scroll container. `min-width: 0` keeps a long word from widening the whole frame, and
+   `min-height: 0` lets it actually scroll instead of pushing the footer off the bottom edge — a
+   flex item will not shrink below its content without it. */
+.content {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: var(--ovs-s4);
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+  min-height: 0;
+}
+
+.panel--wide .content,
+body[data-frame='editor'] .content {
+  gap: var(--ovs-s4);
+  padding: var(--ovs-s4) var(--ovs-s5) var(--ovs-s5);
+}
+
+.footbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--ovs-s2);
+  padding: 7px var(--ovs-s4);
+  border-top: 1px solid var(--ovs-border);
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-faint);
+  background: var(--ovs-bg);
+}
+
+/* The footer's one exception: a real problem, which a person can press to go and look. */
+.footbar[data-tone='warn'] {
+  color: var(--ovs-warn);
+}
+
+.footbar[data-tone='danger'] {
+  color: var(--ovs-danger);
+}
+
+.footbar .footlink {
+  padding: 0;
+  font-size: inherit;
+  font-weight: 600;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-align: left;
+}
+
+.footbar .footlink:hover {
+  text-decoration: underline;
+}
+
+/* ── primitives ───────────────────────────────────────────────────────────────────────────── */
+
+.sec-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ovs-s3);
+  margin-top: 2px;
+}
+
+.sec-head h2 {
+  font-size: var(--ovs-fs-foot);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ovs-muted);
+}
+
+.sec-count {
+  flex: none;
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-faint);
+  white-space: nowrap;
+}
+
+.hint {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-faint);
+}
+
+.hint.center {
+  text-align: center;
+}
+
+.micro {
+  font-size: 10.5px;
+  color: var(--ovs-muted);
+}
+
+.micro.faint {
+  color: var(--ovs-faint);
+}
+
+.card {
+  min-width: 0;
+  background: var(--ovs-card);
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-card);
+}
+
+.card-pad {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ovs-s3);
+  padding: 10px;
+}
+
+.badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  font-weight: 600;
+  border-radius: var(--ovs-r-xs);
+  white-space: nowrap;
+}
+
+.badge-ok {
+  color: var(--ovs-ok);
+  background: var(--ovs-ok-soft);
+}
+
+.badge-warn {
+  color: var(--ovs-warn);
+  background: var(--ovs-warn-soft);
+}
+
+.badge-danger {
+  color: var(--ovs-danger);
+  background: var(--ovs-danger-soft);
+}
+
+.badge-run {
+  color: var(--ovs-accent);
+  background: var(--ovs-accent-soft);
+}
+
+.badge-neutral {
+  color: var(--ovs-muted);
+  background: color-mix(in srgb, var(--ovs-muted) 12%, transparent);
+}
+
+.badge-quiet {
+  color: var(--ovs-faint);
+  background: transparent;
+  border: 1px solid var(--ovs-border);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: var(--ovs-s2) 11px;
+  font-size: var(--ovs-fs-body);
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ovs-fg);
+  background: var(--ovs-card);
+  border: 1px solid var(--ovs-border-strong);
+  border-radius: var(--ovs-r-input);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover {
+  background: var(--ovs-card-hover);
+}
+
+.btn-primary {
+  color: var(--ovs-accent-fg);
+  background: var(--ovs-accent);
+  border-color: var(--ovs-accent);
+  font-weight: 600;
+}
+
+.btn-primary:hover {
+  filter: brightness(1.06);
+  background: var(--ovs-accent);
+}
+
+.btn-ghost {
+  color: var(--ovs-fg);
+  background: transparent;
+  border-color: var(--ovs-border-strong);
+}
+
+.btn-ghost:hover {
+  background: var(--ovs-card-hover);
+}
+
+.btn-sm {
+  padding: var(--ovs-s1) 9px;
+  font-size: 11.5px;
+}
+
+.btn-xs {
+  padding: 2px var(--ovs-s3);
+  font-size: var(--ovs-fs-foot);
+}
+
+.btn-block {
+  width: 100%;
+}
+
+.btn-accent {
+  color: var(--ovs-accent);
+  border-color: color-mix(in srgb, var(--ovs-accent) 42%, var(--ovs-border));
+}
+
+.btn-accent:hover {
+  background: var(--ovs-accent-soft);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.linkbtn {
+  padding: 0;
+  font-size: var(--ovs-fs-foot);
+  font-weight: 600;
+  color: var(--ovs-accent);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.linkbtn:hover {
+  text-decoration: underline;
+}
+
+.linkbtn.danger {
+  color: var(--ovs-danger);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  font-size: 10.5px;
+  line-height: 1.5;
+  border-radius: var(--ovs-r-pill);
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.chip-ok {
+  color: var(--ovs-ok);
+  background: var(--ovs-ok-soft);
+}
+
+.chip-info {
+  color: var(--ovs-accent);
+  background: var(--ovs-accent-soft);
+}
+
+.chip-auto {
+  color: var(--ovs-muted);
+  background: color-mix(in srgb, var(--ovs-muted) 12%, transparent);
 }
 
 .dot {
-  flex: none;
   width: 6px;
   height: 6px;
+  flex: none;
   border-radius: 50%;
-  background: var(--orca-muted-foreground);
+  background: var(--ovs-border-strong);
 }
 
-.dot[data-state='ready'] {
-  background: var(--orca-primary);
+.dot-ok {
+  background: var(--ovs-ok);
 }
 
-.dot[data-state='down'] {
-  background: var(--orca-destructive);
+.dot-run {
+  background: var(--ovs-accent);
 }
 
-.note {
-  color: var(--orca-muted-foreground);
+.dot-warn {
+  background: var(--ovs-warn);
 }
 
-/* The Queue Tab (Spec §4.10): two Port slots, the reading the status bar carries, and one row per
-   Job. The column is capped like the empty state, so a 360px sidebar never has to scroll sideways;
-   a long list scrolls inside the panel instead of pushing the Tabs off the page. */
-.panel[data-tab='queue'] {
-  align-items: stretch;
+.dot-danger {
+  background: var(--ovs-danger);
 }
 
-.queue-panel {
-  width: min(100%, 340px);
-  max-height: 100%;
+.dot-idle {
+  background: var(--ovs-border-strong);
+}
+
+.meter {
+  height: 4px;
+  margin-top: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--ovs-border);
+}
+
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ovs-accent);
+}
+
+.meter i.idle {
+  background: var(--ovs-border-strong);
+}
+
+.field-label {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+  font-family: var(--ovs-font-mono);
+  font-size: 11.5px;
+  color: var(--ovs-fg);
+  background: var(--ovs-bg);
+  border: 1px solid var(--ovs-border-strong);
+  border-radius: var(--ovs-r-input);
+}
+
+.input:focus {
+  border-color: var(--ovs-accent);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--ovs-accent-soft);
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--ovs-accent);
+  outline-offset: 1px;
+}
+
+.row {
+  display: flex;
+  gap: 7px;
+}
+
+.row .btn {
+  flex: 1 1 auto;
+}
+
+/* The switch a Preset red line carries (Spec §4.7.1). H1–H4 and S1–S3 have none, so this shape
+   only ever appears beside a rule that really can be turned off. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 17px;
+  padding: 0;
+  background: var(--ovs-border-strong);
+  border: 0;
+  border-radius: var(--ovs-r-pill);
+  cursor: pointer;
+  transition: background 0.16s ease;
+}
+
+.switch[aria-checked='true'] {
+  background: var(--ovs-accent);
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.16s ease;
+}
+
+.switch[aria-checked='true']::after {
+  transform: translateX(13px);
+}
+
+/* ── first run: three steps, one inline folder field, one primary press ───────────────────── */
+
+.intro {
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  min-width: 0;
-  overflow-y: auto;
+  gap: var(--ovs-s1);
+  padding-top: var(--ovs-s2);
 }
 
-/* The empty state keeps the vertical centring of the other Tabs; once a Job exists the live queue
-   starts under the tabs, where a list belongs. */
-.queue-panel .empty {
-  margin: auto 0;
+.intro h1 {
+  font-size: var(--ovs-fs-head);
+  letter-spacing: -0.01em;
 }
 
-.queue {
+.intro p {
+  font-size: var(--ovs-fs-body);
+  color: var(--ovs-muted);
+}
+
+.steps {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--ovs-s3);
+}
+
+.step {
+  position: relative;
+  display: grid;
+  grid-template-columns: 22px 1fr;
+  gap: 9px;
+  padding: 9px 10px;
+}
+
+.step-n {
+  grid-row: span 2;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  font-size: var(--ovs-fs-foot);
+  font-weight: 700;
+  color: var(--ovs-accent-fg);
+  background: var(--ovs-accent);
+  border-radius: 50%;
+}
+
+.step-t {
+  align-self: center;
+  font-size: var(--ovs-fs-body);
+  font-weight: 600;
+}
+
+.step-d {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--ovs-s2);
+  padding: var(--ovs-s5) var(--ovs-s4);
+  text-align: center;
+  border: 1px dashed var(--ovs-border-strong);
+  border-radius: var(--ovs-r-card);
+  background: color-mix(in srgb, var(--ovs-card) 60%, transparent);
+}
+
+.empty-t {
+  font-size: var(--ovs-fs-lead);
+  font-weight: 600;
+}
+
+.empty-d {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+  max-width: 34ch;
+}
+
+/* ── overview: the conclusion first, then the Episodes it is about ────────────────────────── */
+
+.next-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 11px;
+  border: 1px solid color-mix(in srgb, var(--ovs-accent) 30%, var(--ovs-border));
+  border-left: 3px solid var(--ovs-accent);
+  border-radius: var(--ovs-r-card);
+  background: var(--ovs-accent-soft);
+}
+
+.next-k {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--ovs-accent);
+}
+
+.next-t {
+  font-size: var(--ovs-fs-lead);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.next-s {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+  overflow-wrap: anywhere;
+}
+
+.next-card .btn {
+  margin-top: 7px;
+}
+
+.episodes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ovs-s3);
+}
+
+.episode {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ovs-s2);
+  padding: 10px;
+  text-align: left;
+  background: var(--ovs-card);
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-card);
+  cursor: pointer;
+}
+
+.episode:hover {
+  background: var(--ovs-card-hover);
+  border-color: var(--ovs-border-strong);
+}
+
+.episode[aria-current='true'] {
+  border-color: color-mix(in srgb, var(--ovs-accent) 40%, var(--ovs-border));
+}
+
+.ep-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ovs-s3);
+}
+
+.ep-title {
+  min-width: 0;
+  font-size: var(--ovs-fs-lead);
+  font-weight: 600;
+}
+
+.ep-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--ovs-s2);
+  flex-wrap: wrap;
+}
+
+.ep-updated {
+  font-size: 10.5px;
+  color: var(--ovs-faint);
+}
+
+.ep-prog {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.minibar {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.minibar i {
+  display: block;
+  width: 7px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ovs-border-strong);
+}
+
+.minibar i.on {
+  background: var(--ovs-ok);
+}
+
+.minibar i.cur {
+  background: var(--ovs-accent);
+}
+
+.minibar i.bad {
+  background: var(--ovs-danger);
+}
+
+.ep-prog-t {
+  font-size: 10.5px;
+  color: var(--ovs-muted);
+}
+
+/* ── pipeline: nine Stages down one line ─────────────────────────────────────────────────── */
+
+.ep-bar {
+  position: sticky;
+  top: calc(-1 * var(--ovs-s4));
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ovs-s3);
+  margin: calc(-1 * var(--ovs-s4)) calc(-1 * var(--ovs-s4)) 0;
+  padding: var(--ovs-s3) var(--ovs-s4);
+  background: color-mix(in srgb, var(--ovs-bg) 92%, transparent);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--ovs-border);
+}
+
+.ep-bar-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
   min-width: 0;
 }
 
-.queue .reading {
-  margin: 0;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-  overflow-wrap: break-word;
+.ep-bar-title {
+  min-width: 0;
+  font-size: var(--ovs-fs-lead);
+  font-weight: 600;
 }
+
+.timeline {
+  display: flex;
+  flex-direction: column;
+  padding-top: var(--ovs-s1);
+}
+
+.tl {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 9px;
+  padding-bottom: var(--ovs-s4);
+}
+
+.tl:last-child {
+  padding-bottom: 0;
+}
+
+.tl::before {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 18px;
+  bottom: 0;
+  width: 2px;
+  background: var(--ovs-border-strong);
+}
+
+.tl:last-child::before {
+  display: none;
+}
+
+/* The seven Stage States, keyed by the names `src/stages.ts` actually sends:
+   pending · running · succeeded · blocked · stale · failed · skipped.
+   A selector naming a state the worker never sends is a rule that never paints — the prototype's
+   `done` / `todo` / `review` were exactly that, which is why 已完成 drew a grey dot. */
+.tl[data-st='skipped']::before {
+  background: repeating-linear-gradient(var(--ovs-border) 0 3px, transparent 3px 6px);
+}
+
+.tl-dot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--ovs-faint);
+  background: var(--ovs-bg);
+  border: 1.5px solid var(--ovs-border-strong);
+  border-radius: 50%;
+}
+
+/* 未开始: the plate's default, said out loud so all seven have a rule. */
+.tl[data-st='pending'] .tl-dot {
+  color: var(--ovs-faint);
+  border-color: var(--ovs-border-strong);
+}
+
+.tl[data-st='succeeded'] .tl-dot {
+  color: var(--ovs-ok-fg);
+  background: var(--ovs-ok);
+  border-color: var(--ovs-ok);
+}
+
+.tl[data-st='running'] .tl-dot {
+  color: var(--ovs-accent-fg);
+  background: var(--ovs-accent);
+  border-color: var(--ovs-accent);
+}
+
+.tl[data-st='running'] .tl-dot::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 1.5px solid color-mix(in srgb, var(--ovs-accent) 55%, transparent);
+  border-radius: 50%;
+  animation: ovs-pulse 2s ease-out infinite;
+}
+
+@keyframes ovs-pulse {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+  70%,
+  100% {
+    transform: scale(1.25);
+    opacity: 0;
+  }
+}
+
+.tl[data-st='blocked'] .tl-dot,
+.tl[data-st='stale'] .tl-dot {
+  color: var(--ovs-warn);
+  border-color: var(--ovs-warn);
+}
+
+.tl[data-st='failed'] .tl-dot {
+  color: #2a0705;
+  background: var(--ovs-danger);
+  border-color: var(--ovs-danger);
+}
+
+.tl[data-st='skipped'] .tl-dot {
+  border-style: dashed;
+}
+
+.tl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.tl-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ovs-s2);
+  flex-wrap: wrap;
+}
+
+.tl-name {
+  font-size: var(--ovs-fs-tight);
+  font-weight: 600;
+}
+
+.tl[data-st='pending'] .tl-name,
+.tl[data-st='skipped'] .tl-name {
+  color: var(--ovs-muted);
+  font-weight: 500;
+}
+
+.tl-en {
+  font-size: 10px;
+  color: var(--ovs-faint);
+  font-family: var(--ovs-font-mono);
+}
+
+.tl-note {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+}
+
+.tl[data-st='running'] .tl-note {
+  color: var(--ovs-fg);
+}
+
+.tl[data-st='failed'] .tl-note {
+  color: var(--ovs-danger);
+}
+
+.tl[data-st='blocked'] .tl-note,
+.tl[data-st='stale'] .tl-note {
+  color: var(--ovs-warn);
+}
+
+.tl-cta {
+  align-self: flex-start;
+  margin-top: 5px;
+}
+
+/* ── queue: two slots, then the Jobs waiting on them ─────────────────────────────────────── */
 
 .ports {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--ovs-s3);
 }
 
 .port {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px;
-  margin: 0;
-  padding: 5px 8px;
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-  background: var(--orca-card);
-  color: var(--orca-card-foreground);
-  font-size: 12px;
-  overflow-wrap: break-word;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px;
 }
 
-.port-label {
-  flex: none;
-  font-size: 11px;
+.port-k {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--ovs-muted);
+}
+
+.port-v {
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--orca-muted-foreground);
-}
-
-.port-slot {
-  min-width: 0;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 
 .jobs {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  gap: 7px;
 }
 
 .job {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 6px 8px;
-  border: 1px solid var(--orca-border);
-  border-left-width: 3px;
-  border-radius: var(--orca-radius);
-  background: var(--orca-card);
-  color: var(--orca-card-foreground);
-  min-width: 0;
+  gap: var(--ovs-s1);
+  padding: 9px 10px;
+  border-left: 3px solid var(--ovs-border-strong);
 }
 
-.job[data-state='running'] {
-  border-left-color: var(--orca-primary);
+.job[data-tone='danger'] {
+  border-left-color: var(--ovs-danger);
 }
 
-.job[data-state='blocked'] {
-  border-left-color: var(--orca-accent);
+.job[data-tone='warn'] {
+  border-left-color: var(--ovs-warn);
 }
 
-.job[data-state='failed'] {
-  border-left-color: var(--orca-destructive);
+.job[data-tone='run'] {
+  border-left-color: var(--ovs-accent);
 }
 
-.job-head {
+.job-main {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px;
+  flex-direction: column;
+  gap: var(--ovs-s1);
   min-width: 0;
+}
+
+.job-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ovs-s3);
 }
 
 .job-name {
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--ovs-fs-body);
   font-weight: 600;
-  overflow-wrap: break-word;
 }
 
-.job-state {
-  flex: none;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
+.job-note {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
 }
 
-.job-detail {
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-  overflow-wrap: break-word;
+.job[data-tone='danger'] .job-note {
+  color: color-mix(in srgb, var(--ovs-danger) 80%, var(--ovs-fg));
 }
 
 .job-actions {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--ovs-s2);
+  margin-top: 2px;
 }
 
-.job-action {
-  padding: 2px 8px;
-}
+/* ── acceptance: conclusion, then signatures, frames, Gates, and the technical detail ─────── */
 
-.queue-note {
-  margin: 0;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-  overflow-wrap: break-word;
-}
-
-/* The Acceptance Tab (Spec §4.10): the same column discipline as the Queue, because a Gate row is
-   wider than 360px the moment anything in it refuses to wrap. The panel scrolls inside itself. */
-.panel[data-tab='acceptance'] {
-  align-items: stretch;
-}
-
-.acceptance-panel {
-  width: min(100%, 340px);
-  max-height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  min-width: 0;
-  overflow-y: auto;
-}
-
-/* The empty state keeps the vertical centring of the other Tabs; once an Episode has an Acceptance
-   the live panel starts under the tabs, where a list belongs. */
-.acceptance-panel .empty {
-  margin: auto 0;
-}
-
-/* Same reason as the Queue Tab: `.empty` and `.acceptance` set their own display, so the hidden
-   attribute has to outrank them or an empty state draws under a live Acceptance. */
-.acceptance-panel [hidden] {
-  display: none;
-}
-
-.acceptance {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* The conclusion leads, and its colour is the verdict's: a pass, a wait for a person, or a failure. */
 .verdict {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  display: flex;
+  flex-direction: column;
+  gap: var(--ovs-s1);
+  padding: var(--ovs-s4);
+  border: 1px solid var(--ovs-border);
+  border-left: 3px solid var(--ovs-warn);
+  border-radius: var(--ovs-r-card);
+  background: var(--ovs-card);
 }
 
 .verdict[data-verdict='passed'] {
-  color: var(--orca-primary);
-}
-
-.verdict[data-verdict='awaiting-review'] {
-  color: var(--orca-accent-foreground);
+  border-left-color: var(--ovs-ok);
 }
 
 .verdict[data-verdict='failed'] {
-  color: var(--orca-destructive);
+  border-left-color: var(--ovs-danger);
 }
 
-.reading,
-.gate-evidence,
-.frame-name,
-.acceptance-note {
-  margin: 0;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
+.verdict-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ovs-s3);
+}
+
+.verdict-k {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: var(--ovs-muted);
+}
+
+.verdict-t {
+  font-size: var(--ovs-fs-head);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
   overflow-wrap: anywhere;
 }
 
-.section-title {
-  margin: 2px 0 0;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--orca-muted-foreground);
+.verdict-s {
+  font-size: 11.5px;
+  color: var(--ovs-muted);
+  overflow-wrap: anywhere;
 }
 
-.gates,
+.verdict .btn {
+  margin-top: var(--ovs-s3);
+}
+
+.relaxed {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ovs-s3);
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--ovs-warn) 30%, var(--ovs-border));
+  border-radius: var(--ovs-r-input);
+  background: var(--ovs-warn-soft);
+}
+
+.relaxed-t {
+  font-size: var(--ovs-fs-foot);
+  font-weight: 500;
+  color: var(--ovs-warn);
+  overflow-wrap: anywhere;
+}
+
+.relaxed .linkbtn {
+  color: var(--ovs-warn);
+}
+
+.relaxed.quiet {
+  border-color: var(--ovs-border);
+  background: transparent;
+}
+
+.relaxed.quiet .relaxed-t {
+  color: var(--ovs-faint);
+  font-weight: 400;
+}
+
+.relaxed.quiet .linkbtn {
+  color: var(--ovs-faint);
+}
+
 .review-items {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  gap: 7px;
 }
 
-.gate,
 .review-item {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 6px 8px;
-  border: 1px solid var(--orca-border);
-  border-left-width: 3px;
-  border-radius: var(--orca-radius);
-  background: var(--orca-card);
-  color: var(--orca-card-foreground);
-  min-width: 0;
+  gap: var(--ovs-s1);
+  padding: 9px 10px;
 }
 
-.gate[data-passed='true'] {
-  border-left-color: var(--orca-primary);
-}
-
-.gate[data-passed='false'] {
-  border-left-color: var(--orca-destructive);
-}
-
-.gate-head {
+.ri-top {
   display: flex;
+  align-items: center;
+  gap: 7px;
   flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px;
-  min-width: 0;
 }
 
-.gate-name {
-  min-width: 0;
-  font-size: 12px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+.ri-top .btn {
+  margin-left: auto;
 }
 
-.gate-state {
-  flex: none;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
+.ri-id {
+  font-family: var(--ovs-font-mono);
+  font-size: var(--ovs-fs-foot);
+  font-weight: 700;
+  color: var(--ovs-muted);
 }
 
-/* A check row is one sentence: "label · reading ≥ threshold (+room)". Long ones break, never clip. */
-.gate-check {
-  font-size: 11px;
-  overflow-wrap: anywhere;
+.ri-label {
+  font-size: var(--ovs-fs-body);
+  font-weight: 500;
 }
 
-.gate-check[data-passed='false'] {
-  color: var(--orca-destructive);
+.ri-sub {
+  font-size: 10.5px;
+  color: var(--ovs-faint);
 }
 
-.review-item {
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px;
-  border-left-color: var(--orca-border);
-}
-
-.review-label {
-  flex: 1 1 12ch;
-  min-width: 0;
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.review-action,
-.action {
-  padding: 2px 8px;
-}
-
-/* One frame per figure, wrapped onto as many rows as 360px needs; a picture never widens the column. */
 .frames {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--ovs-s3);
 }
 
 .frame {
-  flex: 1 1 120px;
-  min-width: 0;
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-input);
+  background: var(--ovs-card);
+}
+
+/* A frame the worker could not draw: a grey plate with a thin scan line, low enough in contrast
+   that four of them never compete with the one real image beside them. */
+.frame::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.028) 0 1px, transparent 1px 3px),
+    linear-gradient(155deg, #2b313a 0%, #1e2229 55%, #191d23 100%);
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.028) 0 1px, transparent 1px 3px),
+    linear-gradient(155deg, #2b313a 0%, #1e2229 55%, #191d23 100%);
+}
+
+html[data-theme='light'] .frame::before {
+  background:
+    repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.02) 0 1px, transparent 1px 3px),
+    linear-gradient(155deg, #dfe3e9 0%, #eceff3 55%, #f5f7fa 100%);
+}
+
+@media (prefers-color-scheme: light) {
+  html:not(.dark):not([data-theme='dark']) .frame::before {
+    background:
+      repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.02) 0 1px, transparent 1px 3px),
+      linear-gradient(155deg, #dfe3e9 0%, #eceff3 55%, #f5f7fa 100%);
+  }
 }
 
 .frame-image {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .frame-fallback {
-  margin: 0;
-  padding: 6px 8px;
-  border: 1px dashed var(--orca-border);
-  border-radius: var(--orca-radius);
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
+  position: absolute;
+  inset: 0 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--ovs-s3);
+  font-size: 10px;
+  text-align: center;
+  color: var(--ovs-faint);
   overflow-wrap: anywhere;
 }
 
-.acceptance-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.frame-name {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 4px;
+  padding: 0 4px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* A caption sits on a picture, and the picture may be dark in a light theme: it carries its own
+     scrim instead of borrowing the page's text colour. */
+  color: #f2f4f7;
+  background: rgba(8, 10, 14, 0.62);
+  border-radius: 4px;
 }
 
-/* Native Review Desk editor (Spec §4.9.1, M2-2): reuses the existing --orca-* tokens only. */
-.review-desk {
+.gates {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--ovs-s2);
+}
+
+.gate {
+  overflow: hidden;
+  background: var(--ovs-card);
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-card);
+}
+
+.gate > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: var(--ovs-s3) 10px;
   min-width: 0;
-}
-
-.conflicts {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border: 1px solid var(--orca-destructive);
-  border-left-width: 3px;
-  border-radius: var(--orca-radius);
-  background: var(--orca-card);
-  color: var(--orca-card-foreground);
-}
-
-.conflicts[hidden] {
-  display: none;
-}
-
-.conflicts-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.conflicts-head h2 {
-  margin: 0;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--orca-destructive);
-}
-
-#conflict-count {
-  font-weight: 700;
-  color: var(--orca-destructive);
-}
-
-.conflict-list,
-.shots,
-.notes,
-.rerender {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
+  cursor: pointer;
   list-style: none;
 }
 
-.conflict-item,
-.shot,
-.note-row,
-.rerender-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-  background: var(--orca-card);
-  color: var(--orca-card-foreground);
-  min-width: 0;
-}
-
-.conflict-item {
-  border-left: 3px solid var(--orca-destructive);
-}
-
-.conflict-actions,
-.note-actions,
-.note-create,
-.rerender-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
-.shot-head,
-.note-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px;
-}
-
-.shot-id,
-.note-id {
-  font-weight: 600;
-  font-size: 12px;
-}
-
-.shot-badge {
-  padding: 1px 6px;
-  border: 1px solid var(--orca-accent);
-  border-radius: var(--orca-radius);
-  background: var(--orca-accent);
-  color: var(--orca-accent-foreground);
-  font-size: 10px;
-  font-weight: 600;
-}
-
-.shot-media,
-.note-media {
-  min-width: 0;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-}
-
-.shot-media video,
-.shot-media img,
-.note-media img {
-  display: block;
-  max-width: 100%;
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-}
-
-.note-row[data-deleted='true'] {
-  opacity: 0.7;
-  text-decoration: line-through;
-}
-
-.note-create input,
-.note-create select {
-  font: inherit;
-  font-size: 12px;
-  padding: 3px 6px;
-  color: var(--orca-foreground);
-  background: var(--orca-background);
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-}
-
-/* The Settings Tab's MCP port-conflict banner (Spec §4.6.3). Only theme variables are used so
-   light, dark and 360px sidebars stay readable without fixed colours. */
-.panel[data-tab='settings'] {
-  align-items: stretch;
-}
-
-.settings-panel {
-  width: min(100%, 340px);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  min-width: 0;
-}
-
-.settings-panel [hidden] {
+.gate > summary::-webkit-details-marker {
   display: none;
 }
 
-.settings-panel .empty {
-  margin: auto 0;
+.gate > summary:hover {
+  background: var(--ovs-card-hover);
 }
 
-.mcp-banner {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px 12px;
-  border: 1px solid var(--orca-destructive);
-  border-left-width: 3px;
-  border-radius: var(--orca-radius);
-  background: var(--orca-card);
-  color: var(--orca-card-foreground);
-  font-size: 12px;
-  overflow-wrap: break-word;
+.gate-id {
+  flex: none;
+  font-family: var(--ovs-font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ovs-muted);
 }
 
-.mcp-banner-title {
-  color: var(--orca-destructive);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.mcp-banner-detail,
-.mcp-banner-hint {
-  margin: 0;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-  overflow-wrap: break-word;
-}
-
-/* The Settings Tab's projects root (Spec §4.8.2). Same column discipline as the red-line area: a
-   path is longer than 360px the moment it refuses to wrap, and nothing may widen the sidebar. */
-.projects-root {
-  width: min(100%, 340px);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
+.gate-title {
+  flex: 1 1 auto;
   min-width: 0;
-}
-
-.field-label {
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-}
-
-.field-input {
-  font: inherit;
-  font-size: 12px;
-  padding: 4px 6px;
-  min-width: 0;
-  color: var(--orca-foreground);
-  background: var(--orca-background);
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-}
-
-.field-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-/* The Settings Tab's red-line area (Spec §4.7.1, T6). Same column discipline as the Acceptance and
-   Queue Tabs: a rule message is longer than 360px the moment it refuses to wrap, and the whole
-   area scrolls inside the panel rather than widening the sidebar. */
-.redlines {
-  width: min(100%, 340px);
-  max-height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  min-width: 0;
-  overflow-y: auto;
-}
-
-/* The boundary sentence is the one thing here a person must not miss: 这是网，不是沙箱. It is drawn
-   as a callout rather than muted body text for exactly that reason. */
-.boundary {
-  margin: 0;
-  padding: 8px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--orca-card-foreground);
-  background: var(--orca-muted);
-  border: 1px solid var(--orca-border);
-  border-left: 3px solid var(--orca-accent);
-  border-radius: var(--orca-radius);
+  font-size: 11.5px;
   overflow-wrap: anywhere;
+}
+
+.gate-badge {
+  flex: none;
+}
+
+.chev {
+  flex: none;
+  color: var(--ovs-faint);
+  transition: transform 0.16s ease;
+}
+
+.gate[open] .chev {
+  transform: rotate(90deg);
+}
+
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 10px 9px;
+  border-top: 1px solid var(--ovs-border);
+}
+
+.check {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ovs-s3);
+  padding-top: var(--ovs-s1);
+}
+
+.check-k {
+  min-width: 0;
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+}
+
+.check-v {
+  flex: none;
+  font-size: var(--ovs-fs-foot);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.check-v[data-passed='false'] {
+  color: var(--ovs-danger);
+}
+
+.margin {
+  color: var(--ovs-ok);
+}
+
+.check-v[data-passed='false'] .margin {
+  color: var(--ovs-danger);
+}
+
+.gate-evidence {
+  padding-top: var(--ovs-s1);
+  font-family: var(--ovs-font-mono);
+  font-size: 10px;
+  color: var(--ovs-faint);
+  overflow-wrap: anywhere;
+}
+
+details.tech {
+  background: transparent;
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-input);
+}
+
+details.tech > summary {
+  padding: 7px 10px;
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+details.tech > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.tech > summary:hover {
+  color: var(--ovs-fg);
+}
+
+.tech-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 10px 9px;
+  border-top: 1px solid var(--ovs-border);
+}
+
+.tech-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: var(--ovs-s1);
+  font-family: var(--ovs-font-mono);
+  font-size: 10px;
+  color: var(--ovs-faint);
+}
+
+.tech-row span:first-child {
+  flex: none;
+  color: var(--ovs-muted);
+}
+
+.tech-row span:last-child {
+  min-width: 0;
+  text-align: right;
+}
+
+/* ── settings: four groups, in the order a person configures them ─────────────────────────── */
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ovs-s2);
+}
+
+.group-t {
+  font-size: var(--ovs-fs-foot);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--ovs-muted);
+}
+
+.preset-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.preset-name {
+  font-family: var(--ovs-font-mono);
+  font-size: var(--ovs-fs-lead);
+  font-weight: 600;
+}
+
+.preset-ver {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.svc-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ovs-s3);
+}
+
+.svc-addr {
+  font-family: var(--ovs-font-mono);
+  font-size: var(--ovs-fs-body);
+  font-variant-numeric: tabular-nums;
+}
+
+.svc-state {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-ok);
+}
+
+.svc-state[data-state='conflict'],
+.svc-state[data-state='stopped'] {
+  color: var(--ovs-danger);
+}
+
+.conflict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ovs-s2);
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--ovs-danger) 40%, var(--ovs-border));
+  border-radius: var(--ovs-r-card);
+  background: var(--ovs-danger-soft);
+}
+
+.conflict-t {
+  font-size: var(--ovs-fs-body);
+  font-weight: 600;
+  color: var(--ovs-danger);
+}
+
+.conflict-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 16px;
+  list-style: decimal;
+}
+
+.conflict-steps li {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-fg);
+}
+
+.conflict-note {
+  font-size: 10.5px;
+  color: var(--ovs-danger);
+}
+
+.boundary {
+  font-size: 11.5px;
+  color: var(--ovs-fg);
 }
 
 .boundary-note {
-  margin: 0;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-  overflow-wrap: anywhere;
+  font-size: 10.5px;
+  color: var(--ovs-faint);
 }
 
-.group-title {
-  margin: 4px 0 0;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--orca-foreground);
-}
-
-.rules,
-.audit {
+.rules {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  min-width: 0;
+  gap: 5px;
 }
 
 .rule {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 8px 10px;
-  min-width: 0;
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-  background: var(--orca-card);
-  color: var(--orca-card-foreground);
-  font-size: 12px;
+  padding: var(--ovs-s3) 10px;
+  border-left: 3px solid var(--ovs-border-strong);
 }
 
-/* A hard red line refuses, a soft one only warns, and a relaxed Preset rule is no longer enforced:
-   three states, three left borders, so the layer is visible before any word is read. */
 .rule[data-layer='hard'] {
-  border-left: 3px solid var(--orca-destructive);
+  border-left-color: var(--ovs-danger);
 }
 
 .rule[data-layer='soft'] {
-  border-left: 3px solid var(--orca-accent);
+  border-left-color: var(--ovs-warn);
 }
 
 .rule[data-layer='preset'] {
-  border-left: 3px solid var(--orca-primary);
+  border-left-color: var(--ovs-accent);
 }
 
-.rule[data-relaxed='true'] {
-  border-left-color: var(--orca-muted-foreground);
-  opacity: 0.85;
-}
-
-.rule-head {
+.rule-top {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
+  align-items: center;
+  gap: var(--ovs-s2);
+  flex-wrap: wrap;
+}
+
+.rule-id {
+  font-family: var(--ovs-font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ovs-muted);
 }
 
 .rule-name {
-  font-size: 12px;
+  min-width: 0;
+  font-size: 11.5px;
   font-weight: 600;
-  overflow-wrap: anywhere;
 }
 
-.rule-badge {
-  flex: 0 0 auto;
+.rule-top .badge,
+.rule-top .switch {
+  margin-left: auto;
+}
+
+.rule-match {
+  font-family: var(--ovs-font-mono);
   font-size: 10px;
-  letter-spacing: 0.04em;
-  color: var(--orca-muted-foreground);
+  color: var(--ovs-faint);
 }
 
-.rule[data-relaxed='true'] .rule-badge {
-  color: var(--orca-accent-foreground);
-}
-
-.rule-match,
 .rule-message {
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-  overflow-wrap: anywhere;
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
 }
 
-.rule-toggle {
-  align-self: flex-start;
-  margin-top: 2px;
-  font: inherit;
-  font-size: 11px;
-  padding: 3px 8px;
-  color: var(--orca-foreground);
-  background: var(--orca-secondary);
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
-  cursor: pointer;
+.rule-relaxed {
+  font-size: 10.5px;
+  color: var(--ovs-warn);
 }
 
-.rule-toggle:hover {
-  background: var(--orca-muted);
-}
-
-.rule-toggle:focus-visible {
-  outline: 2px solid var(--orca-ring);
-  outline-offset: 1px;
-}
-
-.rule-empty,
-.audit-empty {
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-  overflow-wrap: anywhere;
+.rule-empty {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-faint);
+  border-left-color: var(--ovs-border);
 }
 
 .audit-entry {
-  padding: 6px 8px;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
-  border: 1px solid var(--orca-border);
-  border-radius: var(--orca-radius);
+  font-family: var(--ovs-font-mono);
+  font-size: 10px;
+  color: var(--ovs-faint);
   overflow-wrap: anywhere;
 }
 
-/* A call the hooks would have refused is worth a colour of its own; a pass stays quiet. */
 .audit-entry[data-verdict='deny'] {
-  border-left: 3px solid var(--orca-destructive);
-  color: var(--orca-card-foreground);
+  color: var(--ovs-danger);
 }
 
 .audit-entry[data-verdict='warn'] {
-  border-left: 3px solid var(--orca-accent);
-  color: var(--orca-card-foreground);
+  color: var(--ovs-warn);
 }
 
-.redline-note {
-  margin: 0;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
+/* ── review desk: one column until 700px, then shots beside the frame they describe ───────── */
+
+.ed-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--ovs-s4);
+  padding: var(--ovs-s4) var(--ovs-s5) 0;
+}
+
+.ed-head h1 {
+  font-size: var(--ovs-fs-title);
+  letter-spacing: -0.01em;
+}
+
+.ed-summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 11px var(--ovs-s4);
+}
+
+.ed-rate {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ovs-s2);
+}
+
+.ed-rate-v {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-rate-k {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+}
+
+.ed-counts {
+  display: flex;
+  gap: var(--ovs-s4);
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+
+.ed-counts span {
+  display: flex;
+  align-items: baseline;
+  gap: var(--ovs-s1);
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+}
+
+.ed-counts b {
+  font-size: var(--ovs-fs-lead);
+  color: var(--ovs-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.ed-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--ovs-s3);
+  flex-wrap: wrap;
+}
+
+.pills {
+  display: flex;
+  gap: var(--ovs-s1);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.pill {
+  padding: 3px 9px;
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+  background: transparent;
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-pill);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pill:hover {
+  color: var(--ovs-fg);
+  background: var(--ovs-card-hover);
+}
+
+.pill[aria-pressed='true'] {
+  color: var(--ovs-accent-fg);
+  background: var(--ovs-accent);
+  border-color: var(--ovs-accent);
+  font-weight: 600;
+}
+
+.merge-switch {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ovs-s2);
+  padding: 3px 9px;
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+  background: transparent;
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-pill);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.merge-switch[aria-pressed='true'] {
+  color: var(--ovs-accent);
+  background: var(--ovs-accent-soft);
+  border-color: color-mix(in srgb, var(--ovs-accent) 45%, var(--ovs-border));
+}
+
+.merge-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: var(--ovs-s3) 10px;
+  border: 1px solid color-mix(in srgb, var(--ovs-warn) 34%, var(--ovs-border));
+  border-radius: var(--ovs-r-input);
+  background: var(--ovs-warn-soft);
+}
+
+.merge-warn svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ovs-warn);
+}
+
+.merge-warn p {
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-warn);
   overflow-wrap: anywhere;
 }
 
-/* The Acceptance Tab's always-on relaxed count (Spec §4.7.1). It sits above both the empty state
-   and the live panel, so a person sees it whether or not an Episode has reached Acceptance. */
-.relaxed {
-  margin: 0;
-  font-size: 11px;
-  color: var(--orca-muted-foreground);
+.split {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--ovs-s4);
+  min-width: 0;
+}
+
+@media (min-width: 700px) {
+  .split {
+    grid-template-columns: 260px 1fr;
+  }
+}
+
+.shot-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ovs-s1);
+  min-width: 0;
+}
+
+.shot-item {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 9px;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-left: 3px solid transparent;
+  border-radius: var(--ovs-r-input);
+  cursor: pointer;
+}
+
+.shot-item:hover {
+  background: var(--ovs-card-hover);
+}
+
+.shot-item[aria-selected='true'] {
+  background: var(--ovs-accent-soft);
+  border-color: color-mix(in srgb, var(--ovs-accent) 26%, transparent);
+  border-left-color: var(--ovs-accent);
+}
+
+.si-top {
+  display: flex;
+  align-items: center;
+  gap: var(--ovs-s2);
+}
+
+.si-id {
+  font-family: var(--ovs-font-mono);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.si-time {
+  font-size: 10.5px;
+  color: var(--ovs-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.si-top .badge {
+  margin-left: auto;
+}
+
+.si-note {
+  font-size: 10.5px;
+  color: var(--ovs-muted);
   overflow-wrap: anywhere;
+}
+
+.viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.preview {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-card);
+  background: var(--ovs-card);
+}
+
+.preview::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.026) 0 1px, transparent 1px 3px),
+    linear-gradient(160deg, #2c323b 0%, #1f232a 60%, #191d23 100%);
+}
+
+html[data-theme='light'] .preview::before {
+  background:
+    repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.018) 0 1px, transparent 1px 3px),
+    linear-gradient(160deg, #dee2e8 0%, #eceff3 60%, #f6f8fa 100%);
+}
+
+@media (prefers-color-scheme: light) {
+  html:not(.dark):not([data-theme='dark']) .preview::before {
+    background:
+      repeating-linear-gradient(180deg, rgba(0, 0, 0, 0.018) 0 1px, transparent 1px 3px),
+      linear-gradient(160deg, #dee2e8 0%, #eceff3 60%, #f6f8fa 100%);
+  }
+}
+
+.preview-media {
+  position: absolute;
+  inset: 0;
+}
+
+.preview-media > img,
+.preview-media > video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+}
+
+.preview-state {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ovs-s2);
+  padding: var(--ovs-s4);
+  font-size: var(--ovs-fs-foot);
+  text-align: center;
+  color: var(--ovs-faint);
+  overflow-wrap: anywhere;
+}
+
+/* The playlist the Rerender plan is: one line per product, its kind and its hash. */
+.rerender {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--ovs-font-mono);
+  font-size: 10px;
+  color: var(--ovs-faint);
+}
+
+.preview figcaption {
+  position: absolute;
+  left: 10px;
+  bottom: var(--ovs-s3);
+  padding: 1px 7px;
+  font-size: var(--ovs-fs-foot);
+  font-variant-numeric: tabular-nums;
+  color: #f2f4f7;
+  background: rgba(8, 10, 14, 0.62);
+  border-radius: 5px;
+}
+
+.notes {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.note {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+}
+
+.note[data-status='驳回'],
+.note[data-status='failed'] {
+  border-left: 3px solid var(--ovs-danger);
+}
+
+.note-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.note-id {
+  font-family: var(--ovs-font-mono);
+  font-size: var(--ovs-fs-foot);
+  font-weight: 700;
+}
+
+.note-shot {
+  font-family: var(--ovs-font-mono);
+  font-size: 10.5px;
+  color: var(--ovs-muted);
+}
+
+.note-top .badge {
+  margin-left: auto;
+}
+
+.note-text {
+  font-size: var(--ovs-fs-body);
+}
+
+.note-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.note-media {
+  display: flex;
+}
+
+.note-media img {
+  max-width: 100%;
+  max-height: 120px;
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-xs);
+}
+
+.note-media:empty {
+  display: none;
+}
+
+details.deleted {
+  background: transparent;
+  border: 1px solid var(--ovs-border);
+  border-radius: var(--ovs-r-input);
+}
+
+details.deleted > summary {
+  padding: 7px 10px;
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+details.deleted > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.deleted > summary:hover {
+  color: var(--ovs-fg);
+}
+
+.deleted-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ovs-s1);
+  padding: 0 10px 9px;
+  border-top: 1px solid var(--ovs-border);
+}
+
+.del-row {
+  display: flex;
+  align-items: center;
+  gap: var(--ovs-s3);
+  padding-top: var(--ovs-s2);
+}
+
+/* A deleted note is a record, not a task: greyed, struck through, and with no button anywhere. */
+.del-text {
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--ovs-faint);
+  text-decoration: line-through;
+}
+
+.del-row .badge {
+  margin-left: auto;
+}
+
+.note-create {
+  display: flex;
+  gap: var(--ovs-s1);
+  flex-wrap: wrap;
+}
+
+.note-create .input {
+  flex: 1 1 140px;
+  width: auto;
+}
+
+.note-create select {
+  flex: none;
+  padding: var(--ovs-s1) var(--ovs-s2);
+  font-size: 11.5px;
+  color: var(--ovs-fg);
+  background: var(--ovs-bg);
+  border: 1px solid var(--ovs-border-strong);
+  border-radius: var(--ovs-r-input);
+}
+
+.rerender-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--ovs-s3);
+  flex-wrap: wrap;
+  font-size: var(--ovs-fs-foot);
+  color: var(--ovs-muted);
+}
+
+.rerender-controls label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.rerender {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--ovs-font-mono);
+  font-size: 10px;
+  color: var(--ovs-faint);
+}
+
+.conflict-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ovs-s2);
+  padding: var(--ovs-s3) 10px;
+  border-left: 3px solid var(--ovs-warn);
+  border-radius: var(--ovs-r-xs);
+  background: var(--ovs-warn-soft);
+  font-family: var(--ovs-font-mono);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.conflict-actions {
+  display: flex;
+  gap: var(--ovs-s2);
+}
+
+.conflicts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ovs-s3);
+}
+
+.conflicts-head h2 {
+  font-size: var(--ovs-fs-lead);
+}
+
+/* ── a one-off note in the frame's own voice, never a modal the panel cannot show ─────────── */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: calc(100% - 24px);
+  padding: 7px 13px;
+  font-size: 11.5px;
+  color: var(--ovs-fg);
+  text-align: center;
+  background: var(--ovs-card);
+  border: 1px solid var(--ovs-border-strong);
+  border-radius: var(--ovs-r-pill);
+  box-shadow: var(--ovs-shadow);
+}
+
+/* ── motion: none of it is load-bearing, so all of it goes ──────────────────────────────── */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -40,6 +40,7 @@ import {
   type ReviewDocument
 } from './review-editor.ts'
 import { cancelRunner, pollRunner, recoverRunner } from './runner.ts'
+import { readPreset } from './preset.ts'
 import { stageFinish, stagePlan, stageRecover, stageRun, stageStatus } from './stages.ts'
 
 /** The item the manifest contributes in `contributes.statusBarItems[0].id`. */
@@ -51,9 +52,20 @@ const ACTIVATION_COUNT = 'lifecycle.activationCount'
 /** The console Tab a person left open; ADR-0002: no publisher in the key either. */
 const CONSOLE_TAB = 'console.tab'
 /**
+ * The Episode a person is following (Item 94), beside the Tab for the same reason: both are where
+ * the console was left, both are a person's decision, neither is Episode data. A `dir` is stored
+ * rather than re-derived from the index, because the index is a reading that a later scan may
+ * replace — the pick has to survive it.
+ */
+const CONSOLE_EPISODE = 'console.episode'
+/** The Preset this build ships, resolved once: `preset.get` scans this folder on every read. */
+const BUNDLED_PRESET_DIR = fileURLToPath(new URL('../presets/chaoai-v3', import.meta.url))
+/** `slug` is kebab-case, the same rule `adopt` enforces: it is handed to `stage.status` as-is. */
+const KEBAB_CASE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+/**
  * The Tabs the console draws, in its order; `console.tab.get` answers the first when in doubt.
  */
-const CONSOLE_TABS: readonly ConsoleTab[] = ['episodes', 'pipeline', 'queue', 'acceptance', 'settings']
+const CONSOLE_TABS: readonly ConsoleTab[] = ['overview', 'pipeline', 'queue', 'acceptance', 'settings']
 /**
  * Where a person's projects root lives (Spec §4.8.2). The key names no owner (ADR-0002), so a
  * folder install and a published one read the same setting instead of two half-configured ones.
@@ -156,6 +168,20 @@ function isConsoleTab(value: unknown): value is ConsoleTab {
 /** Same bag, same rule: a name this build does not draw puts the console back on its first Tab. */
 function decodeConsoleTab(stored: unknown): ConsoleTab {
   return isConsoleTab(stored) ? stored : CONSOLE_TABS[0]
+}
+
+/**
+ * The remembered Episode, or `null`. Decoded rather than trusted: a hand-edited key, or a folder
+ * the person has since deleted, must not become a `dir` this worker hands to `stage.status`.
+ */
+function decodeConsoleEpisode(stored: unknown): { slug: string; dir: string } | null {
+  if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return null
+  const record = stored as Record<string, unknown>
+  const slug = record['slug']
+  const dir = record['dir']
+  if (typeof slug !== 'string' || !KEBAB_CASE.test(slug)) return null
+  if (typeof dir !== 'string' || dir.trim() === '') return null
+  return { slug, dir: dir.trim() }
 }
 
 function isFilled(value: unknown): value is string {
@@ -425,6 +451,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     await orca.storage.set(CONSOLE_TAB, tab)
     return { tab }
   })
+  // Which Episode the console follows (Item 94). Reading costs nothing and answers `null` when
+  // nobody has picked one, so the Overview can stay on its 「先选一期」 footing instead of
+  // inventing a first Episode the person never chose.
+  orca.panels.handle('console.episode.get', async () => decodeConsoleEpisode(await orca.storage.get(CONSOLE_EPISODE)))
+  orca.panels.handle('console.episode.set', async ({ slug, dir }) => {
+    if (typeof slug !== 'string' || !KEBAB_CASE.test(slug)) {
+      throw invalidParams(`slug must be kebab-case (lower-case letters, digits and single hyphens): ${String(slug)}`)
+    }
+    if (typeof dir !== 'string' || dir.trim() === '') throw invalidParams('dir must name the Episode folder.')
+    const picked = { slug, dir: dir.trim() }
+    await orca.storage.set(CONSOLE_EPISODE, picked)
+    return picked
+  })
+  // The Preset card in Settings (Item 94): what this build ships, scanned — its name and version,
+  // whether every file it names parsed, and the three counts the card prints. `null` when the
+  // folder or its `preset.json` is gone, which the console draws as an empty card, not a broken one.
+  orca.panels.handle('preset.get', async () => readPreset(BUNDLED_PRESET_DIR))
   // Spec §4.8.2, the Settings Tab's first half: the folder a person points the plugin at. Saving is
   // a setting, so it lives in this plugin's storage and is read back on the next start; an empty
   // field clears it and falls back to the environment rather than keeping a stale path.

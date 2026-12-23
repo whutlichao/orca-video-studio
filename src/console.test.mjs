@@ -1,8 +1,12 @@
 // T8 at the console panel's seam: the html page a person sees. `orca plugin test` runs this in
 // plain Node, which has no DOM, so a stand-in document is built from the page's own markup and the
-// real console.js runs against it the way the frame runs it on load. The pixel half of §4.10 —
-// readable at 360px in light and dark — is `orca plugin shot`; the CSS checks here only hold the
-// layout decision that makes those shots possible.
+// real console.js runs against it the way the frame runs it on load. The pixel half — readable at
+// 360px in light and dark — is `orca plugin shot`; the CSS checks here hold the layout decision
+// that makes those shots possible.
+//
+// What this file holds to, after the redesign: the four everyday Tabs plus a gear, a first-run card
+// whose folder field is on the same page as the sentence about it, a footer that says 就绪 until
+// something is actually wrong, and not one debug counter on screen.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
@@ -12,17 +16,10 @@ const page = readFileSync(new URL('./console.html', import.meta.url), 'utf8')
 const script = readFileSync(new URL('./console.js', import.meta.url), 'utf8')
 const css = readFileSync(new URL('./skeleton.css', import.meta.url), 'utf8')
 
-/** Spec §4.10's five Tabs, in the order the console draws them. */
-const TABS = ['episodes', 'pipeline', 'queue', 'acceptance', 'settings']
-
-/** The glossary words (GLOSSARY.md) each Tab's empty state has to use to say what it holds. */
-const TERMS = {
-  episodes: ['Episode', 'Stage'],
-  pipeline: ['Stage', 'Stage State'],
-  queue: ['Job', 'Port'],
-  acceptance: ['Acceptance', 'Gate'],
-  settings: ['Preset']
-}
+/** The four everyday Tabs, in the order the console draws them; 设置 is the gear beside them. */
+const TABS = ['overview', 'pipeline', 'queue', 'acceptance', 'settings']
+/** The nine Stages, in flow order, as src/stages.ts declares them. */
+const STAGE_ORDER = ['script', 'voice', 'lip-sync', 'render', 'mix', 'qa', 'review', 'delivery', 'hygiene']
 
 /** `name="value"` pairs of one start tag; a bare `hidden` is read separately. */
 function attributesOf(source) {
@@ -53,12 +50,24 @@ function elementsWithRole(tag, role) {
   }))
 }
 
+/** Every element in the page that declares an id, in document order, with its tag and attributes. */
+function declaredById() {
+  const declared = new Map()
+  for (const match of page.matchAll(/<([a-zA-Z][\w-]*)\b([^>]*)>/g)) {
+    const attributes = attributesOf(match[2])
+    if (attributes.id === undefined) continue
+    declared.set(attributes.id, { tag: match[1], attributes, bare: /\bhidden\b/.test(match[2]) })
+  }
+  return declared
+}
+
 const tabs = elementsWithRole('button', 'tab')
 const panels = elementsWithRole('section', 'tabpanel')
+const declared = declaredById()
 
 /**
  * One element of the stand-in document, with the parts console.js touches: attributes, `dataset`,
- * `hidden`, listeners, `textContent` and `focus()`.
+ * `hidden`, listeners, `textContent`, `className` and `focus()`.
  */
 class Element {
   constructor(tagName, attributes = {}) {
@@ -70,6 +79,7 @@ class Element {
     this.document = null
     this.hidden = 'hidden' in attributes
     this.tabIndex = 0
+    this.value = ''
     this.ownText = ''
     this.dataset = {}
     this.listeners = new Map()
@@ -162,8 +172,17 @@ function documentFor(elements, byId) {
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** The Tabs whose panel is showing. */
-const shown = (console) =>
-  console.panels.filter((panel) => !panel.hidden).map((panel) => panel.dataset.tab)
+const shown = (console) => console.panels.filter((panel) => !panel.hidden).map((panel) => panel.dataset.tab)
+
+/** One Stage row of a `stage.status` answer. */
+function stage(name, state, extra = {}) {
+  return { name, state: { state, ...extra } }
+}
+
+/** Nine rows, from a map of stage → state; anything unspecified is `pending`. */
+function stageRows(states) {
+  return STAGE_ORDER.map((name) => stage(name, states[name] ?? 'pending'))
+}
 
 /** The reading an empty queue gives, as `queue.get` answers it. */
 const EMPTY_QUEUE = {
@@ -176,11 +195,15 @@ const EMPTY_QUEUE = {
   reading: { text: 'Video Studio · Idle', tone: 'neutral', tooltip: 'Video Studio · no Job is running or queued' }
 }
 
-/** The MCP service the worker answers with when nothing has gone wrong yet (Spec §4.6.3). */
-const STOPPED_MCP = {
-  state: 'stopped',
+/** The MCP service the worker answers with when its listener is up (Spec §4.6.3). */
+const LISTENING_MCP = { state: 'listening', host: '127.0.0.1', port: 4739 }
+
+/** The port conflict `mcp.status` reports when something else already holds 4739. */
+const CONFLICT_MCP = {
+  state: 'conflict',
   host: '127.0.0.1',
-  port: 4739
+  port: 4739,
+  error: { port: 4739, pid: 9182, command: 'node other-service.mjs', hint: '结束占用 4739 的进程后重启插件。' }
 }
 
 /** The two sentences the red-line area must carry (Spec §4.7.2), as src/hooks.ts writes them. */
@@ -208,8 +231,8 @@ function rule(id, layer, title, closable, extra = {}) {
  */
 const NO_RELAXED = {
   hard: [
-    rule('H1', 'hard', 'Delivery 不可变', false),
-    rule('H2', 'hard', '跨 workspace 写入', false),
+    rule('H1', 'hard', '交付不可变', false),
+    rule('H2', 'hard', '跨工作区写入', false),
     rule('H3', 'hard', '根目录删除', false),
     rule('H4', 'hard', '历史改写', false)
   ],
@@ -218,22 +241,19 @@ const NO_RELAXED = {
     rule('S2', 'soft', '未核读数宣告释放', false),
     rule('S3', 'soft', '易被回收的长驱动', false)
   ],
-  preset: [rule('no-db-drop', 'preset', 'no-db-drop', true)],
+  preset: [rule('no-kit-overwrite', 'preset', '不覆盖视觉组件包', true)],
   relaxed: [],
   relaxedCount: 0,
   boundary: BOUNDARY,
   saveScope: SAVE_SCOPE
 }
 
-/** The same table with two Preset rules a person has already relaxed. */
-const TWO_RELAXED = {
+/** The same table with one Preset rule a person has already relaxed. */
+const ONE_RELAXED = {
   ...NO_RELAXED,
-  preset: [
-    rule('no-db-drop', 'preset', 'no-db-drop', true, { enabled: false, relaxed: true }),
-    rule('no-rm-tmp', 'preset', 'no-rm-tmp', true, { enabled: false, relaxed: true })
-  ],
-  relaxed: ['no-db-drop', 'no-rm-tmp'],
-  relaxedCount: 2
+  preset: [rule('no-kit-overwrite', 'preset', '不覆盖视觉组件包', true, { enabled: false, relaxed: true })],
+  relaxed: ['no-kit-overwrite'],
+  relaxedCount: 1
 }
 
 /** What the observation hook recorded in this worker start, newest first (Spec §4.7.1 row 3). */
@@ -247,15 +267,6 @@ const AUDIT = {
       verdict: 'deny',
       rule: 'H1',
       summary: 'Write · deliveries/v2/a.json'
-    },
-    {
-      at: '2026-12-21T12:59:00.000Z',
-      agent: 'claude',
-      tool: 'Read',
-      workspaceId: 'w1',
-      verdict: 'pass',
-      rule: null,
-      summary: 'Read · src/x.ts'
     }
   ]
 }
@@ -267,6 +278,65 @@ const RED_LINE_CACHE = {
   upstreamBranches: ['main']
 }
 
+/** The Preset card's reading, as `preset.get` answers it for the one this build ships. */
+const PRESET = {
+  id: 'chaoai-v3',
+  name: 'ChaoAI V3',
+  version: '1.0.0',
+  validated: true,
+  issues: [],
+  gates: 6,
+  templates: 3,
+  rules: 2
+}
+
+/** One Stage table, as `stage.status` answers it. */
+function stageAnswer(slug, stages) {
+  return { ok: true, slug, preset: { id: 'chaoai-v3', version: '1.0.0' }, stages }
+}
+
+/** The three Episodes a scan found, with the paths the index keeps (root + slug). */
+const ROOT = '/tmp/ovs-shot/projects'
+const INDEX = {
+  ok: true,
+  index: {
+    root: ROOT,
+    entries: [
+      { slug: 'ep-2026-03-launch', kind: 'episode', confidence: 'declared', evidence: ['episode.video.json'], adoptable: true },
+      { slug: 'ep-2026-02-answers', kind: 'episode', confidence: 'alias', evidence: ['.chaoai.json'], adoptable: true },
+      { slug: 'ep-2026-01-list', kind: 'episode', confidence: 'guessed', evidence: ['marker'], adoptable: true },
+      { slug: 'brand', kind: 'shared', confidence: 'unrecognized', evidence: [], adoptable: false }
+    ],
+    counts: { declared: 1, alias: 1, guessed: 1, unrecognized: 1, corrected: 0, episode: 3, template: 0, shared: 1 }
+  }
+}
+
+/** A middle-of-the-run table: one done, one running, the rest untouched. */
+const LAUNCH_STAGES = stageRows({
+  script: 'succeeded',
+  voice: 'running',
+  'lip-sync': 'pending'
+})
+
+/** A table waiting on a person: one Stage blocked, one failed, one waiting for review. */
+const BLOCKED_STAGES = stageRows({
+  script: 'succeeded',
+  voice: 'succeeded',
+  'lip-sync': 'succeeded',
+  render: 'succeeded',
+  mix: 'failed',
+  qa: 'blocked',
+  review: 'pending'
+})
+// A blocked Stage always says what it waits for; the fixture names the one a person has to sign.
+BLOCKED_STAGES[5].state.reason = 'human-review'
+BLOCKED_STAGES[5].state.unblockedBy = 'acceptance.approved'
+
+/** A table that finished: every Stage succeeded. */
+const DONE_STAGES = stageRows(
+  Object.fromEntries(STAGE_ORDER.map((name) => [name, 'succeeded']))
+)
+
 /** One Job of a `queue.get` answer, shaped the way src/queue.ts answers it. */
 function job(id, port, state, extra = {}) {
   return {
@@ -274,7 +344,7 @@ function job(id, port, state, extra = {}) {
     port,
     stage: port === 'tts' ? 'voice' : 'lip-sync',
     episode: 'ep-2026-03-launch',
-    dir: '/episodes/ep-2026-03-launch',
+    dir: ROOT + '/ep-2026-03-launch',
     state,
     requestedAt: '2026-12-21T12:00:00.000Z',
     actions: ['cancel'],
@@ -283,17 +353,17 @@ function job(id, port, state, extra = {}) {
 }
 
 /**
- * The Acceptance a worker answers for one Episode whose six Gates all passed (Spec §4.10). Two
+ * The Acceptance a worker answers for one Episode whose six Gates all passed (Spec §4.10). Three
  * review items are unsigned on purpose: this is the shape the Tab must never call passed.
  */
 const AWAITING_REVIEW = {
   ok: true,
-  episode: { slug: 'ep-2026-03-launch', title: '三月发布', dir: '/episodes/ep-2026-03-launch' },
-  preset: { id: 'chaoai-v3', version: '0.1.0' },
-  gatesFile: '/episodes/ep-2026-03-launch/presets/chaoai-v3/gates/a1-a6.json',
+  episode: { slug: 'ep-2026-03-launch', title: '三月发布', dir: ROOT + '/ep-2026-03-launch' },
+  preset: { id: 'chaoai-v3', version: '1.0.0' },
+  gatesFile: ROOT + '/ep-2026-03-launch/presets/chaoai-v3/gates/a1-a6.json',
   readings: {
-    path: '/episodes/ep-2026-03-launch/qa/acceptance-readings.json',
-    source: 'verify_v3_delivery.py on a synthetic fixture',
+    path: ROOT + '/ep-2026-03-launch/qa/acceptance-readings.json',
+    source: 'verify_v3_delivery.py',
     measuredAt: '2026-12-21T13:39:00.000Z'
   },
   report: {
@@ -311,7 +381,7 @@ const AWAITING_REVIEW = {
         checks: [
           {
             metric: 'dynamicRatio',
-            label: 'Dynamic recording screen-time ratio',
+            label: '动态画面占比',
             unit: 'ratio',
             compare: 'min',
             threshold: 0.55,
@@ -331,7 +401,7 @@ const AWAITING_REVIEW = {
         checks: [
           {
             metric: 'collisions',
-            label: 'Bounding-box collisions',
+            label: '包围盒碰撞',
             unit: 'count',
             compare: 'max',
             threshold: 0,
@@ -358,102 +428,80 @@ const AWAITING_REVIEW = {
     { name: 'S01.png', mediaType: 'image/png', bytes: 68, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' },
     { name: 'S02.png', mediaType: 'image/png', bytes: 68, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' }
   ],
-  unreadableFrames: [{ name: 'notes.txt', reason: 'not a png or jpeg image' }],
+  unreadableFrames: [{ name: 'S03.webp', reason: 'unsupported-media-type' }],
   reviewDesk: { url: 'http://127.0.0.1:4736' }
 }
 
-/** A machine with nothing on record: the Tab keeps its M0 empty state and says why. */
-const NO_EPISODE = {
-  ok: false,
-  error: {
-    code: 'no-episode',
-    message: 'No Episode is on record yet: scan a projects folder, then the Acceptance of its first Episode lands here.'
+/** The same Episode with every review item signed: the one shape that reads as passed. */
+const ALL_SIGNED = {
+  ...AWAITING_REVIEW,
+  report: {
+    ...AWAITING_REVIEW.report,
+    verdict: 'passed',
+    reviewSigned: true,
+    review: AWAITING_REVIEW.report.review.map((item) => ({
+      ...item,
+      signed: true,
+      signedAt: '2026-12-21T13:40:00.000Z'
+    }))
   }
 }
 
-/** Runs the page's script against the stand-in document, as the frame runs it on load. */
-function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = NO_EPISODE, options = {}) {
+/** Nothing has reached Acceptance yet. */
+const NO_ACCEPTANCE = { ok: false, error: { code: 'no-episode', message: 'no Episode has reached Acceptance' } }
+
+/**
+ * The console running against a stand-in document. Every answer is one option, so a case names only
+ * the reading it is about and the rest stay at a passing default.
+ */
+function loadConsole(options = {}) {
+  const byId = new Map()
+  const pageElements = []
+  for (const [id, entry] of declared) {
+    const element = new Element(entry.tag, entry.attributes)
+    element.hidden = entry.bare
+    byId.set(id, element)
+    pageElements.push(element)
+  }
+
+  const tabElements = []
+  const panelElements = []
+  const elements = [...pageElements]
+  for (const tab of tabs) {
+    const element = new Element('button', tab)
+    element.id = tab.id
+    element.document = null
+    tabElements.push(element)
+    elements.push(element)
+  }
+  for (const panel of panels) {
+    const element = new Element('section', panel)
+    element.id = panel.id
+    element.hidden = panel.hidden
+    panelElements.push(element)
+    elements.push(element)
+  }
+
+  const document = documentFor(elements, byId)
+  for (const element of elements) element.document = document
+
   const requests = []
   const posts = new Map()
   const opened = []
-  let tab = storedTab
-  let queueAnswer = queue
-  let acceptanceAnswer = acceptance
-  let mcpAnswer = options.mcp ?? STOPPED_MCP
-  let shellAnswer = { opened: true }
+  let tab = options.tab ?? 'overview'
+  let projectsRootAnswer =
+    options.projectsRoot ?? { saved: null, effective: null, source: 'unset' }
+  let indexAnswer = options.index ?? { ok: true, index: null }
+  let queueAnswer = options.queue ?? EMPTY_QUEUE
+  let mcpAnswer = options.mcp ?? LISTENING_MCP
+  let acceptanceAnswer = options.acceptance ?? NO_ACCEPTANCE
   let redLinesAnswer = options.redLines ?? NO_RELAXED
   let auditAnswer = options.audit ?? AUDIT
-  const cacheAnswer = options.cache ?? RED_LINE_CACHE
-  // The projects root a person configured, and the index a scan of it remembers: both are the
-  // worker's answers, so the page never invents either.
-  let projectsRootAnswer = options.projectsRoot ?? { saved: null, effective: null, source: 'unset' }
-  let indexAnswer = options.index ?? { ok: true, index: null }
-
-  const tabElements = tabs.map((attributes) => new Element('button', attributes))
-  const panelElements = panels.map((attributes) => new Element('section', attributes))
-  const byId = new Map()
-  for (const id of [
-    'refresh',
-    'worker',
-    'worker-dot',
-    'note',
-    'queue-empty',
-    'queue-live',
-    'queue-reading',
-    'queue-jobs',
-    'queue-note',
-    'queue-port-tts',
-    'queue-port-avatar-gpu',
-    'acceptance-empty',
-    'acceptance-live',
-    'acceptance-verdict',
-    'acceptance-episode',
-    'acceptance-reading',
-    'acceptance-gates',
-    'acceptance-review',
-    'acceptance-frames',
-    'acceptance-note',
-    'acceptance-rerun',
-    'acceptance-desk',
-    'acceptance-relaxed',
-    'mcp-conflict-banner',
-    'mcp-conflict-title',
-    'mcp-conflict-detail',
-    'mcp-conflict-hint',
-    'redline-boundary',
-    'redline-save-scope',
-    'redline-hard',
-    'redline-soft',
-    'redline-preset',
-    'redline-audit',
-    'redline-cache',
-    'redline-note',
-    'episodes-empty',
-    'episodes-live',
-    'episodes-root',
-    'episodes-list',
-    'episodes-note',
-    'projects-root-input',
-    'projects-root-save',
-    'projects-root-scan',
-    'projects-root-source',
-    'projects-root-scan-note',
-    'projects-root-note'
-  ]) {
-    const button = ['refresh', 'acceptance-rerun', 'acceptance-desk', 'projects-root-save', 'projects-root-scan']
-    let tag = 'div'
-    if (id === 'projects-root-input') tag = 'input'
-    else if (button.includes(id)) tag = 'button'
-    const attrs = id === 'mcp-conflict-banner' || id === 'episodes-live' ? { id, hidden: '' } : { id }
-    const element = new Element(tag, attrs)
-    // A stand-in input holds what a person typed, the way the frame's element does.
-    if (tag === 'input') element.value = ''
-    byId.set(id, element)
-  }
-
-  const elements = [...tabElements, ...panelElements, ...byId.values()]
-  const document = documentFor(elements, byId)
-  for (const element of elements) element.document = document
+  let presetAnswer = 'preset' in options ? options.preset : PRESET
+  let episodeAnswer = options.episode ?? null
+  const statusAnswer = options.status ?? { activationCount: 53 }
+  const stageTables = options.stages ?? {}
+  let shellAnswer = options.shellAnswer ?? { opened: true }
 
   const window = {
     focused: false,
@@ -461,17 +509,17 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
       window.focused = true
     }
   }
-  const shell =
-    options.desktop === false
-      ? {}
-      : {
-          openExternal(url) {
-            opened.push(url)
-            return Promise.resolve(shellAnswer)
-          }
-        }
+
   const orca = {
-    shell,
+    shell:
+      options.desktop === false
+        ? {}
+        : {
+            openExternal(url) {
+              opened.push(url)
+              return Promise.resolve(shellAnswer)
+            }
+          },
     plugin: {
       request(name, input) {
         requests.push(input === undefined ? { name } : { name, input })
@@ -480,42 +528,51 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
           tab = input.tab
           return Promise.resolve({ tab })
         }
-        if (name === 'status.get') return Promise.resolve({ activationCount: 2 })
+        if (name === 'console.episode.get') return Promise.resolve(episodeAnswer)
+        if (name === 'console.episode.set') {
+          if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(String(input?.slug ?? ''))) {
+            return Promise.reject(Object.assign(new Error('bad slug'), { code: 'invalid_params' }))
+          }
+          episodeAnswer = { slug: input.slug, dir: input.dir }
+          return Promise.resolve(episodeAnswer)
+        }
+        if (name === 'status.get') return Promise.resolve(statusAnswer)
         if (name === 'queue.get') return Promise.resolve(queueAnswer)
         if (name === 'mcp.status') return Promise.resolve(mcpAnswer)
+        if (name === 'preset.get') return Promise.resolve(presetAnswer)
         if (name === 'queue.cancel' || name === 'queue.recover') {
           return Promise.resolve({ ok: true, state: name === 'queue.cancel' ? 'cancelled' : 'observing', started: null })
         }
-        if (name === 'acceptance.get' || name === 'acceptance.judge') return Promise.resolve(acceptanceAnswer)
+        if (name === 'queue.run') return Promise.resolve({ ok: true, state: 'queued', job: null })
+        if (name === 'acceptance.get') return Promise.resolve(acceptanceAnswer)
+        if (name === 'acceptance.judge') return Promise.resolve(acceptanceAnswer)
         if (name === 'hooks.redlines') return Promise.resolve(redLinesAnswer)
         if (name === 'settings.projectsRoot.get') return Promise.resolve(projectsRootAnswer)
         if (name === 'settings.projectsRoot.set') {
           const path = String(input?.path ?? '').trim()
           projectsRootAnswer =
-            path === '' ? { saved: null, effective: null, source: 'unset' } : { saved: path, effective: path, source: 'settings' }
+            path === ''
+              ? { saved: null, effective: null, source: 'unset' }
+              : { saved: path, effective: path, source: 'settings' }
           return Promise.resolve(projectsRootAnswer)
         }
         if (name === 'index.list') return Promise.resolve(indexAnswer)
         if (name === 'index.scan') {
           const scan =
-            options.scan ?? {
-              ok: false,
-              error: { code: 'index-root-missing', message: 'no projects root was given to scan' }
-            }
+            options.scan ?? { ok: false, error: { code: 'index-root-missing', message: 'no projects root was given to scan' } }
           if (scan.ok) indexAnswer = scan
           return Promise.resolve(scan)
         }
+        if (name === 'stage.status') return Promise.resolve(stageTables[input.dir] ?? { ok: false, error: { code: 'episode-unreadable', message: 'no table' } })
         if (name === 'hooks.audit') return Promise.resolve(auditAnswer)
-        if (name === 'hooks.cache.get') return Promise.resolve(cacheAnswer)
+        if (name === 'hooks.cache.get') return Promise.resolve(RED_LINE_CACHE)
         if (name === 'hooks.preset.set') {
           const target = redLinesAnswer.preset.find((entry) => entry.id === input.id)
           if (!target) {
             return Promise.reject(Object.assign(new Error('no such rule'), { code: 'invalid_params' }))
           }
           const preset = redLinesAnswer.preset.map((entry) =>
-            entry.id === input.id
-              ? { ...entry, enabled: input.enabled, relaxed: !input.enabled }
-              : entry
+            entry.id === input.id ? { ...entry, enabled: input.enabled, relaxed: !input.enabled } : entry
           )
           const relaxed = preset.filter((entry) => entry.relaxed).map((entry) => entry.id)
           redLinesAnswer = { ...redLinesAnswer, preset, relaxed, relaxedCount: relaxed.length }
@@ -524,15 +581,18 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
         if (name === 'acceptance.sign') {
           if (!acceptanceAnswer.ok) return Promise.reject(Object.assign(new Error('no Episode'), { code: 'no-episode' }))
           const review = acceptanceAnswer.report.review.map((item) =>
-            item.id === input.item ? { ...item, signed: input.signed, signedAt: input.signed ? '2026-12-21T13:40:00.000Z' : null } : item
+            item.id === input.item
+              ? { ...item, signed: input.signed, signedAt: input.signed ? '2026-12-21T13:40:00.000Z' : null }
+              : item
           )
+          const allSigned = review.every((item) => item.signed)
           acceptanceAnswer = {
             ...acceptanceAnswer,
             report: {
               ...acceptanceAnswer.report,
               review,
-              reviewSigned: review.every((item) => item.signed),
-              verdict: review.every((item) => item.signed) ? 'passed' : 'awaiting-review'
+              reviewSigned: allSigned,
+              verdict: allSigned ? 'passed' : 'awaiting-review'
             }
           }
           return Promise.resolve({ ok: true, item: input.item, signed: input.signed })
@@ -551,797 +611,941 @@ function loadConsole(storedTab = 'episodes', queue = EMPTY_QUEUE, acceptance = N
     byId,
     document,
     opened,
-    panelElements,
     panels: panelElements,
     posts,
     requests,
-    /** What a later `queue.get` answers, for the case that changes the queue mid-run. */
+    tabs: tabElements,
+    window,
+    /** What a later `queue.get` answers, for a case that changes the queue mid-run. */
     setQueue(next) {
       queueAnswer = next
     },
-    /** What a later `mcp.status` answers, for the case that clears the banner mid-run. */
+    /** What a later `mcp.status` answers, for a case that clears the conflict mid-run. */
     setMcp(next) {
       mcpAnswer = next
     },
-    /** What a later `acceptance.get` answers, for the case that changes the Episode mid-run. */
+    /** What a later `acceptance.get` answers, for a case that changes the Episode mid-run. */
     setAcceptance(next) {
       acceptanceAnswer = next
     },
-    /** What a later `hooks.redlines` answers, for the case that changes the switches mid-run. */
     setRedLines(next) {
       redLinesAnswer = next
     },
-    /** What a later `hooks.audit` answers, for the case that records a call mid-run. */
-    setAudit(next) {
-      auditAnswer = next
+    setPreset(next) {
+      presetAnswer = next
     },
-    /** What the browser says when asked to open the Review Desk, for the refusal cases. */
     setShellAnswer(next) {
       shellAnswer = next
     },
-    stored: () => tab,
-    tabElements,
-    tabs: tabElements,
-    acceptance: () => acceptanceAnswer,
-    window
+    stored: () => tab
   }
 }
 
-test("draws Spec §4.10's five Tabs in order, each with its own empty state", () => {
+/** A value from the frame's own realm, flattened so `deepEqual` can compare its structure. */
+const plain = (value) => JSON.parse(JSON.stringify(value))
+
+/** The text of one id, which is how most of these cases read the page. */
+const text = (console, id) => console.byId.get(id).textContent
+
+/** Every word of the page, for the cases that check a phrase is nowhere on it. */
+const wholePage = (console) => [...console.byId.values()].map((element) => element.textContent).join(' \n ')
+
+// ── navigation ─────────────────────────────────────────────────────────────────────────────────
+
+test('draws four one-word Chinese Tabs and the gear, in order, over five panels', () => {
   assert.deepEqual(
-    tabs.map((tab) => tab.text),
-    ['Episodes', 'Pipeline', 'Queue', 'Acceptance', 'Settings']
+    tabs.map((tab) => tab['data-tab']),
+    ['overview', 'pipeline', 'queue', 'acceptance', 'settings']
   )
+  assert.deepEqual(
+    tabs.map((tab) => (tab['aria-label'] ? tab['aria-label'] : textOf(tab.text ?? ''))),
+    ['概览', '流程', '队列', '验收', '设置']
+  )
+  // The gear is the fifth Tab, not a separate control: its label is the only text it carries.
+  const gear = tabs[4]
+  assert.equal(gear['aria-label'], '设置')
+  assert.equal(gear.class, 'nav-gear')
   assert.deepEqual(
     panels.map((panel) => panel['data-tab']),
     TABS
   )
-
-  for (const [index, panel] of panels.entries()) {
-    const name = TABS[index]
-    // The ARIA tablist wiring: each Tab names its panel, each panel names its Tab.
-    assert.equal(tabs[index]['aria-controls'], panel.id, `${name} controls its panel`)
-    assert.equal(panel['aria-labelledby'], tabs[index].id, `${name} is labelled by its Tab`)
-    // Why it is empty and what to do next, in the glossary's words (Issue #3).
-    for (const term of TERMS[name]) {
-      assert.match(panel.text, new RegExp(`\\b${term}\\b`), `${name} names ${term}`)
-    }
-    assert.match(panel.text, /Next:/, `${name} says what to do next`)
-    assert.ok(panel.text.length > 80, `${name} says why it is empty`)
-  }
-
-  // The page draws the first Tab before the worker answers, and only that one.
-  assert.equal(tabs[0]['aria-selected'], 'true')
-  assert.deepEqual(
-    panels.filter((panel) => !panel.hidden).map((panel) => panel['data-tab']),
-    ['episodes']
-  )
+  // `role=tablist` still ties them together, and every Tab controls the panel it names.
+  assert.match(page, /<nav class="nav" role="tablist"/)
+  for (const tab of tabs) assert.match(page, new RegExp(`aria-controls="panel-${tab['data-tab']}"`))
 })
 
-test('opens on the Tab the worker remembers, and remembers each pick', async () => {
-  const console = loadConsole('settings')
-  await settle()
-  assert.deepEqual(shown(console), ['settings'])
+test('the nav is built to stay on one line in a 360px sidebar', () => {
+  const navTab = /\.nav-tab \{([\s\S]*?)\}/.exec(css)
+  assert.ok(navTab, 'the stylesheet styles .nav-tab')
+  assert.match(navTab[1], /white-space:\s*nowrap/, 'a Tab label never wraps')
+  assert.match(navTab[1], /flex:\s*none/, 'a Tab label never shrinks into a second line')
+  const nav = /\.nav \{([\s\S]*?)\}/.exec(css)
+  assert.ok(nav, 'the stylesheet styles .nav')
+  assert.match(nav[1], /display:\s*flex/)
+  // No wrap on the row either, so a fifth control could never push the four onto a second line.
+  assert.doesNotMatch(nav[1], /flex-wrap:\s*wrap/)
+  assert.match(css, /\.nav-gear \{\n  margin-left: auto;/)
+})
 
-  const queue = console.tabs.find((tab) => tab.dataset.tab === 'queue')
-  queue.fire('click')
+test('opens on the Tab the worker remembers, remembers each pick, and re-reads what it shows', async () => {
+  const console = loadConsole({ tab: 'queue' })
   await settle()
   assert.deepEqual(shown(console), ['queue'])
-  // The request is made inside the page's own realm, so compare its fields, not its prototype.
-  assert.deepEqual(
-    console.requests
-      .filter((request) => request.name === 'console.tab.set')
-      .map((request) => ({ name: request.name, tab: request.input.tab })),
-    [{ name: 'console.tab.set', tab: 'queue' }]
-  )
-  // The worker keeps the pick, so the next open lands here too.
-  assert.equal(console.stored(), 'queue')
+  assert.equal(console.tabs.find((tab) => tab.dataset.tab === 'queue').getAttribute('aria-selected'), 'true')
 
-  // Arrow keys walk a roving-tabindex tablist, and select as they go.
-  queue.fire('keydown', { key: 'ArrowRight' })
+  console.tabs.find((tab) => tab.dataset.tab === 'acceptance').fire('click')
   await settle()
   assert.deepEqual(shown(console), ['acceptance'])
-  assert.equal(console.document.activeElement.dataset.tab, 'acceptance')
+  assert.equal(console.stored(), 'acceptance')
+  assert.ok(
+    console.requests.some((entry) => entry.name === 'console.tab.set' && entry.input.tab === 'acceptance'),
+    'the pick reaches the worker'
+  )
+  assert.ok(
+    console.requests.some((entry) => entry.name === 'acceptance.get'),
+    'entering a Tab is what re-reads it: there is no Refresh button any more'
+  )
 })
 
 test('pressing the status bar item lands on Queue, with focus in the console', async () => {
   const console = loadConsole()
   await settle()
-  assert.deepEqual(shown(console), ['episodes'])
-
   console.posts.get('console.tab')({ tab: 'queue', focus: true })
   await settle()
   assert.deepEqual(shown(console), ['queue'])
-  assert.equal(console.document.activeElement.dataset.tab, 'queue')
   assert.equal(console.window.focused, true)
-  // A post writes nothing: the worker stored the Tab before it posted.
-  assert.deepEqual(
-    console.requests.filter((request) => request.name === 'console.tab.set'),
-    []
-  )
 })
 
-test('the refresh button asks the worker again and says how it went', async () => {
+test('arrow keys walk the tablist, gear included', async () => {
   const console = loadConsole()
   await settle()
+  const overview = console.tabs.find((tab) => tab.dataset.tab === 'overview')
+  overview.fire('keydown', { key: 'ArrowLeft' })
+  await settle()
+  // Left from the first Tab wraps to the last one, which is the gear.
+  assert.deepEqual(shown(console), ['settings'])
+  assert.equal(console.stored(), 'settings')
+})
 
-  console.byId.get('refresh').fire('click')
+// ── first run ──────────────────────────────────────────────────────────────────────────────────
+
+test('with nothing configured the first-run card asks for the folder on the same page as it uses it', async () => {
+  const console = loadConsole({ projectsRoot: { saved: null, effective: null, source: 'unset' } })
   await settle()
 
-  // One read of the Tab, one liveness answer, one queue read, one Acceptance read, one MCP status
-  // read, the red-line area's three reads, the projects root and the index that scan remembers on
-  // open — and the same again on the press.
-  assert.deepEqual(
-    console.requests.map((request) => request.name),
-    [
-      'console.tab.get',
-      'status.get',
-      'queue.get',
-      'acceptance.get',
-      'mcp.status',
-      'hooks.redlines',
-      'hooks.audit',
-      'hooks.cache.get',
-      'settings.projectsRoot.get',
-      'index.list',
-      'console.tab.get',
-      'status.get',
-      'queue.get',
-      'acceptance.get',
-      'mcp.status',
-      'hooks.redlines',
-      'hooks.audit',
-      'hooks.cache.get',
-      'settings.projectsRoot.get',
-      'index.list'
-    ]
-  )
-  assert.equal(console.byId.get('worker').textContent, 'Worker ready · start 2')
-  assert.equal(console.byId.get('note').textContent, 'Checked just now')
+  assert.equal(console.byId.get('onboarding').hidden, false)
+  assert.equal(console.byId.get('overview-live').hidden, true)
+
+  // The three steps, and the inline field the third one is about. The old card said 「填好上面的
+  // 路径」 with no field above it; this is the assertion that keeps that from coming back.
+  const guide = textOf(page.slice(page.indexOf('id="onboarding"'), page.indexOf('id="overview-live"')))
+  for (const word of ['指定项目目录', '一键只读扫描', '选择要制作的期数', '项目文件夹', '保存', '只读扫描']) {
+    assert.ok(guide.includes(word), `the guide names 「${word}」`)
+  }
+  assert.ok(console.byId.get('onboarding-input'), 'the field is on this page, not behind 设置')
+  assert.match(guide, /保存/)
+  assert.match(guide, /只读扫描/)
+  assert.match(page, /<button class="btn btn-primary btn-sm" id="onboarding-scan"/)
 })
 
-test('keeps the five Tabs and their copy readable at 360px, in either theme', () => {
-  // A 360px sidebar wraps the Tabs onto another row instead of truncating a label.
-  assert.match(css, /\.tabs\s*{[^}]*flex-wrap:\s*wrap/)
-  assert.match(css, /\.tab\s*{[^}]*white-space:\s*nowrap/)
-  // No truncation, and no vertical writing that would stack one letter per line.
-  assert.doesNotMatch(css, /text-overflow|line-clamp|writing-mode|vertical-rl|vertical-lr/)
-  // A hidden panel is gone, even though panel layout sets display.
-  assert.match(css, /\.panel\[hidden\]\s*{[^}]*display:\s*none/)
-  // The Queue Tab swaps an empty state for a live one; both set display, so hidden must still win.
-  assert.match(css, /\.queue-panel \[hidden\]\s*{[^}]*display:\s*none/)
-  // Same for the Settings Tab's MCP conflict banner.
-  assert.match(css, /\.settings-panel \[hidden\]\s*{[^}]*display:\s*none/)
-  // Light and dark both come from Orca's own variables, never from a fixed colour (T10).
-  assert.match(css, /var\(--orca-background\)/)
-  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|rgb\(|hsl\(/)
-})
-
-/** The answer a queue whose tts run nobody can claim gives (Spec §4.10 guard 2). */
-function unrecoveredQueue() {
-  const running = job('run-a', 'tts', 'running', {
-    startedAt: '2026-12-21T12:00:00.000Z',
-    actions: ['recover', 'cancel']
-  })
-  return {
+test('the first-run card saves the folder it holds, then scans it read-only', async () => {
+  const scan = {
     ok: true,
-    ports: [
-      { port: 'tts', running, waiting: 1, unrecovered: true },
-      { port: 'avatar-gpu', running: null, waiting: 0, unrecovered: false }
-    ],
-    jobs: [running, job('job-b', 'tts', 'queued', { ahead: 1 })],
-    reading: {
-      text: '▸ TTS 1/2 · GPU 0/0',
-      tone: 'danger',
-      tooltip: 'TTS has a run this restart cannot claim: recover or cancel it before running anything else there'
+    index: {
+      root: '/tmp/ovs/projects',
+      entries: [{ slug: 'ep-2026-03-launch', kind: 'episode', confidence: 'declared', evidence: [], adoptable: true }],
+      counts: { declared: 1, alias: 0, guessed: 0, unrecognized: 0, corrected: 0, episode: 1, template: 0, shared: 0 }
     }
   }
-}
-
-/** A queue with one Job waiting on a person and one that failed. */
-function blockedAndFailedQueue() {
-  return {
-    ok: true,
-    ports: [
-      { port: 'tts', running: null, waiting: 0, unrecovered: false },
-      { port: 'avatar-gpu', running: null, waiting: 0, unrecovered: false }
-    ],
-    jobs: [
-      job('run-a', 'tts', 'blocked', { blockedReason: 'human-review' }),
-      job('run-b', 'avatar-gpu', 'failed', { error: { kind: 'avatar-service-down', message: 'no free GPU slot' } })
-    ],
-    reading: { text: '▸ TTS 0/1 · GPU 0/1', tone: 'danger', tooltip: 'failed: avatar-service-down' }
-  }
-}
-
-test('the Queue Tab draws the two machine-level Ports and one row per Job', async () => {
-  const console = loadConsole('queue', unrecoveredQueue())
+  const console = loadConsole({ scan })
   await settle()
 
-  // The empty state gives way to the live one; there is something to draw now.
-  assert.equal(console.byId.get('queue-empty').hidden, true)
-  assert.equal(console.byId.get('queue-live').hidden, false)
-  // Both Ports are always named, so the two shared resources are visible even when idle.
-  assert.match(console.byId.get('queue-port-tts').textContent, /1 running/)
-  assert.match(console.byId.get('queue-port-tts').textContent, /1 waiting/)
-  assert.match(console.byId.get('queue-port-avatar-gpu').textContent, /0 running/)
-
-  const rows = console.byId.get('queue-jobs').children
-  assert.equal(rows.length, 2)
-  assert.deepEqual(
-    rows.map((row) => row.dataset.state),
-    ['running', 'queued']
+  console.byId.get('onboarding-input').value = '/tmp/ovs/projects'
+  console.byId.get('onboarding-save').fire('click')
+  await settle()
+  assert.ok(
+    console.requests.some((entry) => entry.name === 'settings.projectsRoot.set' && entry.input.path === '/tmp/ovs/projects'),
+    'the field is what Save sends'
   )
-  assert.match(rows[0].textContent, /voice · ep-2026-03-launch/)
-  assert.match(rows[1].textContent, /1 ahead/)
+  assert.match(text(console, 'onboarding-note'), /已保存/)
+
+  console.byId.get('onboarding-scan').fire('click')
+  await settle()
+  assert.ok(
+    console.requests.some((entry) => entry.name === 'index.scan' && entry.input.root === '/tmp/ovs/projects'),
+    'Scan reads the folder a person just saved'
+  )
+  assert.match(text(console, 'onboarding-note'), /找到 1 期/)
+  assert.equal(console.byId.get('onboarding').hidden, true, 'the guide steps aside once an Episode exists')
+  assert.equal(console.byId.get('overview-live').hidden, false)
 })
 
-test('an unclaimable run offers exactly recover and cancel, and each press reaches the worker', async () => {
-  const console = loadConsole('queue', unrecoveredQueue())
+test('a configured folder with nothing in it says 已找到 0 期 and offers a way to change it', async () => {
+  const console = loadConsole({
+    projectsRoot: { saved: '/tmp/ovs/empty', effective: '/tmp/ovs/empty', source: 'settings' },
+    index: { ok: true, index: { root: '/tmp/ovs/empty', entries: [], counts: { episode: 0 } } }
+  })
   await settle()
 
-  const [runningRow, queuedRow] = console.byId.get('queue-jobs').children
-  const actionsOf = (row) =>
-    row
-      .descendants()
-      .filter((element) => element.tagName === 'button')
-      .map((button) => button.dataset.action)
-  // Spec §4.10 guard 2: with a run nobody can claim, these two and nothing else.
-  assert.deepEqual(actionsOf(runningRow), ['recover', 'cancel'])
-  // A waiting Job has nothing to recover, only a way out.
-  assert.deepEqual(actionsOf(queuedRow), ['cancel'])
-  // Each button says what it does to which Job, so a row is more than a pair of bare verbs.
-  for (const button of runningRow.descendants().filter((element) => element.tagName === 'button')) {
-    assert.match(button.getAttribute('aria-label'), /voice · ep-2026-03-launch/)
-  }
+  assert.equal(console.byId.get('onboarding').hidden, true)
+  assert.equal(console.byId.get('overview-live').hidden, true)
+  assert.equal(console.byId.get('overview-empty').hidden, false)
+  assert.equal(text(console, 'overview-empty-detail'), '扫描完成，/tmp/ovs/empty 里还没有任何一期视频。')
+  const emptyBlock = textOf(page.slice(page.indexOf('id="overview-empty"'), page.indexOf('</section>', page.indexOf('id="overview-empty"'))))
+  assert.match(emptyBlock, /已找到 0 期/)
+  assert.match(emptyBlock, /换个目录/)
 
-  const cancel = runningRow.descendants().find((element) => element.dataset.action === 'cancel')
-  cancel.fire('click')
+  console.byId.get('overview-empty-settings').fire('click')
   await settle()
-  const actions = () =>
-    console.requests
-      .filter((request) => request.name === 'queue.cancel' || request.name === 'queue.recover')
-      .map((request) => ({ name: request.name, jobId: request.input.jobId }))
-  assert.deepEqual(actions(), [{ name: 'queue.cancel', jobId: 'run-a' }])
-  // After the answer the Tab reads the queue again: a settled Job must not linger as a ghost row.
-  assert.ok(console.requests.filter((request) => request.name === 'queue.get').length >= 2)
-
-  const recover = runningRow.descendants().find((element) => element.dataset.action === 'recover')
-  recover.fire('click')
-  await settle()
-  assert.deepEqual(actions(), [
-    { name: 'queue.cancel', jobId: 'run-a' },
-    { name: 'queue.recover', jobId: 'run-a' }
-  ])
+  assert.deepEqual(shown(console), ['settings'])
 })
 
-test('pressing the status bar item lands on Queue, and the Tab draws what the worker holds now', async () => {
-  const console = loadConsole('episodes', unrecoveredQueue())
-  await settle()
-  assert.deepEqual(shown(console), ['episodes'])
+// ── overview ──────────────────────────────────────────────────────────────────────────────────
 
-  console.posts.get('console.tab')({ tab: 'queue', focus: true })
-  await settle()
-
-  assert.deepEqual(shown(console), ['queue'])
-  // The press is what asks for the queue again, so the Tab never draws a stale answer.
-  assert.equal(console.requests.filter((request) => request.name === 'queue.get').length, 2)
-  assert.equal(console.byId.get('queue-jobs').children.length, 2)
-})
-
-test("a blocked Job says what it waits for, and a failed one says what broke", async () => {
-  const console = loadConsole('queue', blockedAndFailedQueue())
-  await settle()
-
-  const [blocked, failed] = console.byId.get('queue-jobs').children
-  assert.match(blocked.textContent, /blocked/)
-  assert.match(blocked.textContent, /human-review/)
-  assert.match(failed.textContent, /failed/)
-  assert.match(failed.textContent, /avatar-service-down/)
-})
-
-test('a queue change the worker posts redraws the Tab, and an empty queue comes back', async () => {
-  const console = loadConsole('queue', unrecoveredQueue())
-  await settle()
-  assert.equal(console.byId.get('queue-live').hidden, false)
-
-  console.posts.get('queue.changed')(EMPTY_QUEUE)
-  await settle()
-
-  assert.equal(console.byId.get('queue-live').hidden, true)
-  assert.equal(console.byId.get('queue-empty').hidden, false)
-  assert.equal(console.byId.get('queue-jobs').children.length, 0)
-})
-
-// --- the Acceptance Tab (Spec §4.10, T5, T10) ------------------------------------------------
-
-/** The Gate rows the Tab drew, in the order the worker answered them. */
-const gateRows = (console) => console.byId.get('acceptance-gates').children
-
-/** One check row, found by the Gate and the metric it compares. */
-function checkRow(console, gateId, metric) {
-  const gate = gateRows(console).find((row) => row.dataset.gate === gateId)
-  return gate?.descendants().find((row) => row.dataset.metric === metric)
+/** The three-Episode Overview, with a table for each folder. */
+function overviewConsole(extra = {}) {
+  return loadConsole({
+    projectsRoot: { saved: ROOT, effective: ROOT, source: 'settings' },
+    index: INDEX,
+    stages: {
+      [ROOT + '/ep-2026-03-launch']: stageAnswer('ep-2026-03-launch', LAUNCH_STAGES),
+      [ROOT + '/ep-2026-02-answers']: stageAnswer('ep-2026-02-answers', BLOCKED_STAGES),
+      [ROOT + '/ep-2026-01-list']: stageAnswer('ep-2026-01-list', DONE_STAGES),
+      ...(extra.stages ?? {})
+    },
+    ...extra
+  })
 }
 
-/** The review row of one human item, in the row a person presses. */
-const reviewRow = (console, item) =>
-  console.byId.get('acceptance-review').children.find((row) => row.dataset.item === item)
-
-test('the Acceptance Tab draws every Gate with its threshold and reading, and never says passed unsigned', async () => {
-  const console = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW)
+test('the Overview leads with 下一步, and the ranking is 阻塞 > 失败 > 进行中 > 第一个未开始 > 待验收', async () => {
+  const console = overviewConsole()
   await settle()
 
-  assert.deepEqual(shown(console), ['acceptance'])
-  // The empty state gives way to the live panel, within the same Tab.
+  assert.equal(console.byId.get('overview-live').hidden, false)
+  assert.equal(text(console, 'overview-count'), '3 期')
+  // ep-2026-02-answers has a blocked Stage, so it outranks the running and the finished one.
+  assert.match(text(console, 'overview-next-title'), /ep-2026-02-answers/)
+  assert.match(text(console, 'overview-next-sub'), /阻塞|等你/)
+  assert.equal(console.byId.get('overview-next').dataset.slug, 'ep-2026-02-answers')
+
+  // Every Episode row carries a Chinese state badge, a nine-step bar and its source chip.
+  const rows = console.byId.get('overview-list').children
+  assert.equal(rows.length, 3)
+  const rowText = rows.map((row) => row.textContent).join(' | ')
+  assert.match(rowText, /进行中|待验收|阻塞|已完成/)
+  assert.match(rowText, /已声明/)
+  assert.match(rowText, /别名/)
+  assert.match(rowText, /自动识别/)
+  assert.match(rowText, /9 步中已完成 1 步/)
+  // The mini bar is nine blocks wide, so the list never claims a Stage count the descriptor lacks.
+  assert.equal(rows[0].descendants().filter((element) => element.tagName === 'i').length, 9)
+})
+
+test('a failed Stage outranks a running one, and an untouched Episode outranks a finished one', async () => {
+  const onlyFailed = loadConsole({
+    projectsRoot: { saved: ROOT, effective: ROOT, source: 'settings' },
+    index: {
+      ok: true,
+      index: {
+        root: ROOT,
+        entries: [
+          { slug: 'ep-a', kind: 'episode', confidence: 'declared', evidence: [], adoptable: true },
+          { slug: 'ep-b', kind: 'episode', confidence: 'declared', evidence: [], adoptable: true }
+        ],
+        counts: { episode: 2 }
+      }
+    },
+    stages: {
+      [ROOT + '/ep-a']: stageAnswer('ep-a', stageRows({ script: 'succeeded', voice: 'running' })),
+      [ROOT + '/ep-b']: stageAnswer('ep-b', stageRows({ script: 'succeeded', voice: 'failed' }))
+    }
+  })
+  await settle()
+  assert.equal(onlyFailed.byId.get('overview-next').dataset.slug, 'ep-b', '失败 outranks 进行中')
+})
+
+test('clicking an Episode remembers it and lands on 流程', async () => {
+  const console = overviewConsole()
+  await settle()
+
+  const first = console.byId.get('overview-list').children[0]
+  first.children[0].fire('click')
+  await settle()
+
+  assert.deepEqual(shown(console), ['pipeline'])
+  const written = console.requests.filter((entry) => entry.name === 'console.episode.set').at(-1)
+  assert.deepEqual(plain(written.input), { slug: 'ep-2026-03-launch', dir: ROOT + '/ep-2026-03-launch' })
+  assert.equal(console.stored(), 'pipeline')
+})
+
+// ── pipeline ──────────────────────────────────────────────────────────────────────────────────
+
+test('流程 draws nine Stages down one line, in Chinese, with the one button a Stage allows', async () => {
+  const console = overviewConsole({ episode: { slug: 'ep-2026-03-launch', dir: ROOT + '/ep-2026-03-launch' } })
+  await settle()
+  console.tabs.find((tab) => tab.dataset.tab === 'pipeline').fire('click')
+  await settle()
+
+  assert.equal(console.byId.get('pipeline-empty').hidden, true)
+  assert.equal(console.byId.get('pipeline-live').hidden, false)
+  assert.equal(text(console, 'pipeline-bar-title'), 'ep-2026-03-launch')
+
+  const rows = console.byId.get('pipeline-timeline').children
+  assert.equal(rows.length, 9)
+  assert.deepEqual(
+    rows.map((row) => row.dataset.stage),
+    STAGE_ORDER
+  )
+  const names = rows.map((row) => row.textContent).join(' | ')
+  for (const word of ['脚本', '配音', '口型', '渲染', '混音', '质检', '审片', '交付', '清理']) {
+    assert.ok(names.includes(word), `the timeline names 「${word}」`)
+  }
+  // One state per row, and the running one is the only row with a solid call to action.
+  assert.equal(rows[0].dataset.st, 'succeeded')
+  assert.equal(rows[1].dataset.st, 'running')
+  const buttons = rows.flatMap((row) => row.descendants().filter((element) => element.tagName === 'button'))
+  assert.equal(buttons.length, 1, 'the current Stage is the only one with a button')
+  assert.equal(buttons[0].className.includes('btn-primary'), true)
+})
+
+/** The seven Stage States `src/stages.ts` sends, each with the fields its sentence needs. */
+const SEVEN_STATES = [
+  stage('script', 'succeeded'),
+  stage('voice', 'running', { startedAt: '2026-12-23T09:41:00.000Z' }),
+  stage('lip-sync', 'blocked', {
+    reason: 'human-review',
+    unblockedBy: 'acceptance.approved',
+    since: '2026-12-23T09:13:00.000Z'
+  }),
+  stage('render', 'stale', {
+    lastGoodRunId: 'run-render',
+    staleSince: '2026-12-23T09:00:00.000Z',
+    upstreamChanged: ['voice']
+  }),
+  stage('mix', 'failed', {
+    error: { kind: 'loudness-out-of-range', message: '响度 −12.8 LUFS，超出 −14.5 ±0.55', at: '2026-12-23T09:12:00.000Z' }
+  }),
+  stage('qa', 'skipped', { skipReason: '保留中间产物' }),
+  stage('review', 'pending'),
+  stage('delivery', 'pending'),
+  stage('hygiene', 'pending')
+]
+
+/** The tone each Stage State must wear. `run` is this file's accent: `.badge-run` paints the host blue. */
+const STAGE_TONE_EXPECTED = {
+  succeeded: 'ok',
+  running: 'run',
+  blocked: 'warn',
+  stale: 'warn',
+  failed: 'danger',
+  skipped: 'neutral',
+  pending: 'neutral'
+}
+
+/** The tone badge of one row, read back from the class the stylesheet actually paints. */
+function toneOf(row) {
+  const tag = row.descendants().find((element) => typeof element.className === 'string' && element.className.startsWith('badge badge-'))
+  assert.ok(tag, 'every Stage row carries a tone badge')
+  return tag.className.slice('badge badge-'.length)
+}
+
+test('every Stage State wears its own badge tone, and 已完成 is green rather than grey', async () => {
+  const console = loadConsole({
+    tab: 'pipeline',
+    projectsRoot: { saved: ROOT, effective: ROOT, source: 'settings' },
+    index: {
+      ok: true,
+      index: {
+        root: ROOT,
+        entries: [{ slug: 'ep-states', kind: 'episode', confidence: 'declared', evidence: [], adoptable: true }],
+        counts: { episode: 1 }
+      }
+    },
+    episode: { slug: 'ep-states', dir: ROOT + '/ep-states' },
+    stages: { [ROOT + '/ep-states']: stageAnswer('ep-states', SEVEN_STATES) }
+  })
+  await settle()
+
+  const rows = console.byId.get('pipeline-timeline').children
+  assert.equal(rows.length, 9)
+  // The row says which state it is in `data-st`; the badge says which tone that state wears. The two
+  // used to disagree: the badge fell back to `neutral` for anything the Episode table did not list,
+  // so a finished Stage drew grey next to a caption that promised green.
+  for (const row of rows) {
+    const state = row.dataset.st
+    assert.equal(toneOf(row), STAGE_TONE_EXPECTED[state], `${state} must wear its own tone`)
+  }
+  const labels = rows.map((row) => row.textContent)
+  assert.match(labels[0], /已完成/)
+  assert.match(labels[6], /未开始/)
+  assert.equal(toneOf(rows[0]), 'ok', '已完成 is the ok tone')
+})
+
+test('the stylesheet keys the timeline on the same seven names the script writes', () => {
+  // A selector naming a state the worker never sends is a rule that never paints. `done`, `todo`
+  // and `review` were the prototype's names, and three dead rules are exactly how 已完成 lost its
+  // green dot while its caption still said 绿色已完成.
+  for (const state of Object.keys(STAGE_TONE_EXPECTED)) {
+    assert.ok(css.includes(`[data-st='${state}']`), `skeleton.css must style [data-st='${state}']`)
+  }
+  assert.doesNotMatch(css, /\[data-st='done'\]/, 'no rule may key on a name the script never writes')
+  assert.doesNotMatch(css, /\[data-st='todo'\]/)
+  assert.doesNotMatch(css, /\[data-st='review'\]/, 'review is an Episode state, not a Stage one')
+
+  // The reported symptom, pinned: the succeeded dot is painted with the ok token.
+  const succeededDot = /\.tl\[data-st='succeeded'\] \.tl-dot \{([\s\S]*?)\}/.exec(css)
+  assert.ok(succeededDot, 'skeleton.css styles the succeeded dot')
+  assert.match(succeededDot[1], /background: var\(--ovs-ok\)/)
+  assert.match(succeededDot[1], /border-color: var\(--ovs-ok\)/)
+})
+
+test('an Episode whose only unfinished Stage is stale reads 待重跑, not 未开始', async () => {
+  const allDone = Object.fromEntries(STAGE_ORDER.map((name) => [name, 'succeeded']))
+  const table = stageRows({ ...allDone, render: 'stale' })
+  const console = loadConsole({
+    projectsRoot: { saved: ROOT, effective: ROOT, source: 'settings' },
+    index: {
+      ok: true,
+      index: {
+        root: ROOT,
+        entries: [{ slug: 'ep-stale', kind: 'episode', confidence: 'declared', evidence: [], adoptable: true }],
+        counts: { episode: 1 }
+      }
+    },
+    stages: { [ROOT + '/ep-stale']: stageAnswer('ep-stale', table) },
+    episode: { slug: 'ep-stale', dir: ROOT + '/ep-stale' }
+  })
+  await settle()
+
+  const row = console.byId.get('overview-list').children[0]
+  assert.match(row.textContent, /待重跑/)
+  assert.doesNotMatch(row.textContent, /未开始/, 'a Stage with a good run behind it is not new work')
+  assert.equal(toneOf(row), 'warn')
+  // The third line agrees with the badge instead of naming the Stage after it.
+  assert.match(row.textContent, /要重跑：渲染/)
+})
+
+test('未选期数时 流程 sends a person back to the Overview instead of drawing an empty timeline', async () => {
+  const console = overviewConsole({ episode: null })
+  await settle()
+  console.tabs.find((tab) => tab.dataset.tab === 'pipeline').fire('click')
+  await settle()
+
+  assert.equal(console.byId.get('pipeline-empty').hidden, false)
+  assert.equal(console.byId.get('pipeline-live').hidden, true)
+  console.byId.get('pipeline-go-overview').fire('click')
+  await settle()
+  assert.deepEqual(shown(console), ['overview'])
+})
+
+// ── queue ────────────────────────────────────────────────────────────────────────────────────
+
+test('队列 says each slot in plain words, and never prints the worker\'s log line', async () => {
+  const console = loadConsole({
+    queue: {
+      ok: true,
+      ports: [
+        { port: 'tts', running: job('j1', 'tts', 'running'), waiting: 3, unrecovered: false },
+        { port: 'avatar-gpu', running: null, waiting: 0, unrecovered: false }
+      ],
+      jobs: [job('j1', 'tts', 'running', { progress: { done: 38, total: 100 } })],
+      reading: { text: 'unrecovered · 1 running · 3 waiting · recover or cancel', tone: 'alert', tooltip: '' }
+    }
+  })
+  await settle()
+  console.tabs.find((tab) => tab.dataset.tab === 'queue').fire('click')
+  await settle()
+
+  const ports = console.byId.get('queue-ports').textContent
+  assert.match(ports, /TTS/)
+  assert.match(ports, /GPU/)
+  assert.match(ports, /运行中 1 · 排队 3/)
+  assert.match(ports, /空闲/)
+  assert.doesNotMatch(ports, /unrecovered|recover or cancel/)
+
+  const jobs = console.byId.get('queue-jobs').textContent
+  assert.match(jobs, /配音 · ep-2026-03-launch/)
+  assert.match(jobs, /运行中/)
+  assert.match(jobs, /已处理 38 \/ 100/)
+  assert.doesNotMatch(jobs, /unrecovered|queued|running/)
+})
+
+test('a failed Job offers 重试, a blocked one 去处理, and every Job keeps its 取消', async () => {
+  const console = loadConsole({
+    queue: {
+      ok: true,
+      ports: [
+        { port: 'tts', running: null, waiting: 0, unrecovered: false },
+        { port: 'avatar-gpu', running: null, waiting: 0, unrecovered: false }
+      ],
+      jobs: [
+        job('j1', 'tts', 'failed', { error: { kind: 'provider-down', message: '虚拟形象服务掉线' } }),
+        job('j2', 'avatar-gpu', 'blocked', { blockedReason: '等你在审片台确认', actions: ['cancel'] }),
+        job('j3', 'tts', 'queued', { ahead: 2, actions: ['recover', 'cancel'] })
+      ],
+      reading: { text: 'Idle', tone: 'neutral', tooltip: '' }
+    }
+  })
+  await settle()
+  console.tabs.find((tab) => tab.dataset.tab === 'queue').fire('click')
+  await settle()
+
+  const cards = console.byId.get('queue-jobs').children
+  const labels = (card) => card.descendants().filter((el) => el.tagName === 'button').map((el) => el.textContent)
+  assert.deepEqual(labels(cards[0]), ['重试', '取消'])
+  assert.deepEqual(labels(cards[1]), ['去处理', '取消'])
+  assert.deepEqual(labels(cards[2]), ['恢复', '取消'])
+  // The colour bar is a data attribute, not a decoration the stylesheet has to guess.
+  assert.equal(cards[0].dataset.tone, 'danger')
+  assert.equal(cards[1].dataset.tone, 'warn')
+
+  // 重试 is the accent step; 取消 stays beside it as the way out of a Job that keeps failing.
+  assert.equal(
+    cards[0].descendants().find((el) => el.dataset.action === 'retry').className.includes('btn-accent'),
+    true
+  )
+  cards[0].descendants().find((el) => el.dataset.action === 'retry').fire('click')
+  await settle()
+  const retry = console.requests.filter((entry) => entry.name === 'queue.run').at(-1)
+  assert.equal(retry.input.stage, 'voice')
+  assert.equal(retry.input.force, true)
+})
+
+// ── the footer ───────────────────────────────────────────────────────────────────────────────
+
+test('the footer is one dot and 就绪 — no start counter, no 「Checked just now」', async () => {
+  const console = loadConsole({ status: { activationCount: 53 } })
+  await settle()
+
+  assert.equal(text(console, 'foot-text'), '就绪')
+  assert.equal(console.byId.get('foot-dot').className, 'dot dot-ok')
+  assert.equal(console.byId.get('foot-link').hidden, true)
+
+  const words = wholePage(console)
+  for (const phrase of ['Worker ready', 'start 53', 'Checked just now', 'activationCount', '53']) {
+    assert.equal(words.includes(phrase), false, `「${phrase}」 must not be on screen`)
+  }
+  // The gate for that is in the source too: no template ever prints the counter.
+  assert.doesNotMatch(script, /Worker ready/)
+  assert.doesNotMatch(script, /Checked just now/)
+})
+
+test('a run nobody can claim turns the footer into one sentence a person can press', async () => {
+  const console = loadConsole({
+    queue: {
+      ok: true,
+      ports: [
+        { port: 'tts', running: job('j1', 'tts', 'running'), waiting: 0, unrecovered: true },
+        { port: 'avatar-gpu', running: null, waiting: 0, unrecovered: false }
+      ],
+      jobs: [job('j1', 'tts', 'running', { actions: ['recover', 'cancel'] })],
+      reading: { text: 'unrecovered', tone: 'alert', tooltip: '' }
+    }
+  })
+  await settle()
+
+  assert.equal(text(console, 'foot-text'), '需恢复 1 个任务 · 上次运行没跑完')
+  assert.equal(console.byId.get('foot').dataset.tone, 'warn')
+  assert.equal(console.byId.get('foot-link').hidden, false)
+  assert.equal(text(console, 'foot-link'), '去队列')
+
+  console.byId.get('foot-link').fire('click')
+  await settle()
+  assert.deepEqual(shown(console), ['queue'])
+})
+
+test('a port conflict in the footer names the port and goes to 设置', async () => {
+  const console = loadConsole({ mcp: CONFLICT_MCP })
+  await settle()
+
+  assert.equal(text(console, 'foot-text'), 'MCP 4739 端口冲突 · Agent 连不上')
+  assert.equal(console.byId.get('foot').dataset.tone, 'danger')
+  console.byId.get('foot-link').fire('click')
+  await settle()
+  assert.deepEqual(shown(console), ['settings'])
+})
+
+// ── acceptance ──────────────────────────────────────────────────────────────────────────────
+
+/** The Acceptance Tab of an Episode whose machine Gates pass but whose signature is missing. */
+function acceptanceConsole(answer = AWAITING_REVIEW, extra = {}) {
+  return loadConsole({
+    episode: { slug: 'ep-2026-03-launch', dir: ROOT + '/ep-2026-03-launch' },
+    acceptance: answer,
+    tab: 'acceptance',
+    ...extra
+  })
+}
+
+test('验收 leads with the conclusion, then the three things only a person can sign', async () => {
+  const console = acceptanceConsole()
+  await settle()
+
   assert.equal(console.byId.get('acceptance-empty').hidden, true)
   assert.equal(console.byId.get('acceptance-live').hidden, false)
+  assert.equal(text(console, 'acceptance-verdict-title'), '差最后 3 项人工签收')
+  assert.match(text(console, 'acceptance-verdict-sub'), /机器门禁 5\/6 已通过/)
+  assert.equal(text(console, 'acceptance-verdict-action'), '开始签收')
+  assert.equal(console.byId.get('acceptance-verdict').dataset.verdict, 'awaiting-review')
 
-  assert.equal(gateRows(console).length, 6)
-  assert.deepEqual(
-    gateRows(console).map((row) => row.dataset.gate),
-    ['A1', 'A2', 'A3', 'A4', 'A5', 'A6']
-  )
-  assert.deepEqual(
-    gateRows(console).map((row) => row.dataset.passed),
-    ['true', 'false', 'true', 'true', 'true', 'true']
-  )
-  assert.match(gateRows(console)[0].textContent, /真实录屏与素材规格核验/)
-
-  // One reading, its bound and the room left: what the ticket asks each Gate row to carry.
-  const ratio = checkRow(console, 'A1', 'dynamicRatio')
-  assert.match(ratio.textContent, /61\.0%/)
-  assert.match(ratio.textContent, /≥ 55\.0%/)
-  assert.match(ratio.textContent, /\+6\.0%/)
-  // A ceiling reads the other way, and a shortfall is signed so a red row cannot read like a pass.
-  const collisions = checkRow(console, 'A2', 'collisions')
-  assert.match(collisions.textContent, /≤ 0/)
-  assert.match(collisions.textContent, /-3|−3/)
-
-  // The ticket's hard criterion, at the panel: six machine Gates passing is not an Acceptance.
-  assert.match(console.byId.get('acceptance-verdict').textContent, /Awaiting review/)
-  assert.doesNotMatch(console.byId.get('acceptance-verdict').textContent, /^Passed/)
-  assert.match(console.byId.get('acceptance-episode').textContent, /ep-2026-03-launch · chaoai-v3 0\.1\.0/)
-  assert.match(console.byId.get('acceptance-reading').textContent, /verify_v3_delivery\.py on a synthetic fixture/)
+  const items = console.byId.get('acceptance-review').children
+  assert.equal(items.length, 3)
+  assert.match(items[0].textContent, /H1/)
+  assert.match(items[0].textContent, /待签收/)
+  assert.equal(text(console, 'acceptance-review-count'), '3 项待签')
 })
 
-test('signing every review item is what turns the Tab from awaiting review into passed', async () => {
-  const console = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW)
+test('signing one item redraws the conclusion from the worker, and the last one turns it green', async () => {
+  const console = acceptanceConsole()
   await settle()
-  assert.match(console.byId.get('acceptance-verdict').textContent, /Awaiting review/)
 
-  assert.deepEqual(
-    console.byId.get('acceptance-review').children.map((row) => row.dataset.item),
-    ['H1', 'H2', 'H3']
-  )
-  for (const item of ['H1', 'H2', 'H3']) {
-    const button = reviewRow(console, item).descendants().find((element) => element.dataset.action === 'sign')
-    assert.ok(button, `${item} offers a Sign action`)
-    assert.match(button.getAttribute('aria-label'), new RegExp(item))
-    button.fire('click')
-    await settle()
-  }
+  const signOf = (item) =>
+    console.byId
+      .get('acceptance-review')
+      .children.find((row) => row.dataset.item === item)
+      .descendants()
+      .find((el) => el.dataset.action === 'sign')
 
-  // Each press reached the worker, in the order a person made them.
-  assert.deepEqual(
-    console.requests
-      .filter((request) => request.name === 'acceptance.sign')
-      .map((request) => ({ item: request.input.item, signed: request.input.signed })),
-    [
-      { item: 'H1', signed: true },
-      { item: 'H2', signed: true },
-      { item: 'H3', signed: true }
-    ]
-  )
-  // And the Tab redrew from the worker, so it says passed only once every item is signed.
-  assert.match(console.byId.get('acceptance-verdict').textContent, /^Passed/)
-  assert.deepEqual(
-    console.byId.get('acceptance-review').children.map((row) => row.dataset.signed),
-    ['true', 'true', 'true']
-  )
+  signOf('H1').fire('click')
+  await settle()
+  assert.equal(text(console, 'acceptance-review-count'), '2 项待签')
+
+  // A signature the worker records is read back, not assumed.
+  console.setAcceptance(ALL_SIGNED)
+  signOf('H2').fire('click')
+  await settle()
+  assert.equal(text(console, 'acceptance-verdict-title'), '全部签收完成，可以发布')
+  assert.equal(console.byId.get('acceptance-verdict').dataset.verdict, 'passed')
+  assert.equal(console.byId.get('acceptance-verdict-action').hidden, true)
 })
 
-test('a frame is an inline data-URL image, and one that does not decode falls back to the Review Desk', async () => {
-  const console = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW)
+test('机器门禁 is six folded cards with a green badge, and only a failing one starts open', async () => {
+  const console = acceptanceConsole()
   await settle()
 
-  const figures = console.byId.get('acceptance-frames').children
-  // Two frames the worker could read, plus the file it could not: every one of them is named.
-  assert.equal(figures.length, 3)
+  const gates = console.byId.get('acceptance-gates').children
+  assert.equal(gates.length, 6)
+  const fold = (row) => row.children[0]
+  assert.equal(fold(gates[0]).tagName, 'details')
+  assert.equal(fold(gates[0]).getAttribute('open'), null, 'a passing Gate is folded shut')
+  assert.equal(fold(gates[1]).getAttribute('open'), '', 'a failing Gate starts open, where the reading is')
+  assert.match(gates[0].textContent, /A1/)
+  assert.match(gates[0].textContent, /通过/)
+  assert.match(gates[1].textContent, /未通过/)
+  // The reading, the threshold and the room left, in the check's own unit.
+  assert.match(gates[0].textContent, /61\.0%/)
+  assert.match(gates[0].textContent, /≥ 55\.0%/)
+  assert.match(gates[0].textContent, /\+6\.0%/)
+  assert.equal(text(console, 'acceptance-gates-count'), '5/6 通过')
+})
 
-  const image = figures[0].descendants().find((element) => element.tagName === 'img')
-  // D2: the HTML panel draws a data URL, which is the whole reason this Tab is a page.
+test('关键帧 prefers the real image and falls back to a grey plate with the reason', async () => {
+  const console = acceptanceConsole()
+  await settle()
+
+  const frames = console.byId.get('acceptance-frames').children
+  assert.equal(frames.length, 3)
+  const image = frames[0].descendants().find((element) => element.tagName === 'img')
+  assert.ok(image, 'a frame the worker could draw is an <img>')
   assert.match(image.src, /^data:image\/png;base64,/)
-  assert.equal(image.alt, 'S01.png')
-  const fallback = figures[0].descendants().find((element) => element.className === 'frame-fallback')
-  assert.equal(fallback.hidden, true)
-
-  // D2 says the failure is silent, so the page checks the decoded pixels itself.
-  image.complete = true
-  image.naturalWidth = 320
-  image.fire('load')
-  assert.equal(fallback.hidden, true)
-
-  const second = figures[1].descendants().find((element) => element.tagName === 'img')
-  second.complete = true
-  second.naturalWidth = 0
-  second.fire('load')
-  const secondFallback = figures[1].descendants().find((element) => element.className === 'frame-fallback')
-  assert.equal(secondFallback.hidden, false)
-  assert.match(secondFallback.textContent, /S02\.png/)
-  assert.match(secondFallback.textContent, /Review Desk/)
-
-  // A file that was never an image says so, with the reason the worker gave.
-  assert.match(figures[2].textContent, /notes\.txt/)
-  assert.match(figures[2].textContent, /not a png or jpeg image/)
+  // A file the worker could not read keeps its name and the reason, and draws no image.
+  assert.equal(frames[2].descendants().some((element) => element.tagName === 'img'), false)
+  assert.match(frames[2].textContent, /S03\.webp/)
+  assert.equal(text(console, 'acceptance-frames-count'), '3 张')
 })
 
-test("the Open Review Desk button opens the address the worker names, never one of its own", async () => {
-  const console = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW)
+test('技术详情 is folded by default and holds the paths a person would otherwise read on the page', async () => {
+  const console = acceptanceConsole()
   await settle()
+
+  const tech = console.byId.get('acceptance-tech-body').textContent
+  assert.match(tech, /chaoai-v3 1\.0\.0/)
+  assert.match(tech, /acceptance-readings\.json/)
+  assert.match(tech, /a1-a6\.json/)
+  // Folded by default: the summary is the only thing on screen until a person opens it.
+  assert.match(page, /<details class="tech" id="acceptance-tech">\s*<summary>技术详情/)
+})
+
+test('打开 Review Desk opens the address the worker names, never one of its own', async () => {
+  const console = acceptanceConsole()
+  await settle()
+  assert.match(text(console, 'acceptance-desk-hint'), /127\.0\.0\.1:4736/)
 
   console.byId.get('acceptance-desk').fire('click')
   await settle()
-  // The address comes from the answer, so the page carries no port and no host of its own.
   assert.deepEqual(console.opened, ['http://127.0.0.1:4736'])
-  assert.equal(console.byId.get('acceptance-note').textContent, '')
-
-  // A person who cancels, or a hidden window, leaves a readable way to open it by hand.
-  console.setShellAnswer({ opened: false, reason: 'consent-unavailable' })
-  console.byId.get('acceptance-desk').fire('click')
-  await settle()
-  assert.match(console.byId.get('acceptance-note').textContent, /http:\/\/127\.0\.0\.1:4736/)
-  assert.match(console.byId.get('acceptance-note').textContent, /consent-unavailable/)
 })
 
 test('a panel with no desktop shell says how to open the Review Desk by hand', async () => {
-  const console = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW, { desktop: false })
+  const console = acceptanceConsole(AWAITING_REVIEW, { desktop: false })
   await settle()
-
   console.byId.get('acceptance-desk').fire('click')
   await settle()
   assert.deepEqual(console.opened, [])
-  assert.match(console.byId.get('acceptance-note').textContent, /http:\/\/127\.0\.0\.1:4736/)
-  assert.match(console.byId.get('acceptance-note').textContent, /desktop/)
+  assert.match(text(console, 'acceptance-note'), /请手动打开 http:\/\/127\.0\.0\.1:4736/)
 })
 
-test('Rerun Gates judges again and the Tab redraws from the recorded answer', async () => {
-  const console = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW)
+test('the relaxed count is on 验收 too, and only becomes a warning when something really was relaxed', async () => {
+  const clean = acceptanceConsole(AWAITING_REVIEW, { redLines: NO_RELAXED })
   await settle()
+  assert.match(text(clean, 'acceptance-relaxed-text'), /没有放宽/)
+  assert.equal(clean.byId.get('acceptance-relaxed-link').hidden, true)
+  assert.equal(clean.byId.get('acceptance-relaxed').className, 'relaxed quiet')
 
-  console.byId.get('acceptance-rerun').fire('click')
+  const relaxed = acceptanceConsole(AWAITING_REVIEW, { redLines: ONE_RELAXED })
   await settle()
+  assert.match(text(relaxed, 'acceptance-relaxed-text'), /1 条规则已放宽/)
+  assert.match(text(relaxed, 'acceptance-relaxed-text'), /no-kit-overwrite/)
+  assert.equal(relaxed.byId.get('acceptance-relaxed-link').hidden, false)
+  assert.equal(relaxed.byId.get('acceptance-relaxed').className, 'relaxed')
 
-  assert.equal(console.requests.filter((request) => request.name === 'acceptance.judge').length, 1)
-  assert.ok(console.requests.filter((request) => request.name === 'acceptance.get').length >= 2)
+  relaxed.byId.get('acceptance-relaxed-link').fire('click')
+  await settle()
+  assert.deepEqual(shown(relaxed), ['settings'])
 })
 
-test('a machine with nothing on record keeps the empty state and says why', async () => {
-  const console = loadConsole('acceptance', EMPTY_QUEUE, NO_EPISODE)
+test('with nothing on record, 验收 keeps an empty state that says what it is waiting for', async () => {
+  const console = acceptanceConsole(NO_ACCEPTANCE)
   await settle()
-
   assert.equal(console.byId.get('acceptance-empty').hidden, false)
   assert.equal(console.byId.get('acceptance-live').hidden, true)
-  assert.match(console.byId.get('acceptance-note').textContent, /No Episode is on record yet/)
+  const empty = page.slice(page.indexOf('id="acceptance-empty"'), page.indexOf('id="acceptance-live"'))
+  assert.match(textOf(empty), /还没有验收/)
+  assert.match(textOf(empty), /跑完九个步骤/)
 })
 
-test('keeps the Acceptance Tab readable at 360px, thumbnails included', () => {
-  // The panel column is capped like the Queue's, and scrolls inside itself rather than sideways.
-  assert.match(css, /\.acceptance-panel\s*{[^}]*width:\s*min\(100%,\s*340px\)/)
-  assert.match(css, /\.acceptance-panel\s*{[^}]*overflow-y:\s*auto/)
-  // The empty state and the live panel both set display, so hidden has to outrank them.
-  assert.match(css, /\.acceptance-panel \[hidden\]\s*{[^}]*display:\s*none/)
-  // A frame never widens the column, and a long metric label breaks instead of being cut off.
-  assert.match(css, /\.frame-image\s*{[^}]*max-width:\s*100%/)
-  assert.match(css, /\.gate-check\s*{[^}]*overflow-wrap:\s*anywhere/)
-  assert.match(css, /\.review-label\s*{[^}]*overflow-wrap:\s*anywhere/)
+// ── settings ────────────────────────────────────────────────────────────────────────────────
+
+/** The Settings Tab of a machine that is configured, listening and has a Preset. */
+function settingsConsole(extra = {}) {
+  return loadConsole({
+    tab: 'settings',
+    projectsRoot: { saved: ROOT, effective: ROOT, source: 'settings' },
+    index: INDEX,
+    ...extra
+  })
+}
+
+test('设置 is four groups: 项目目录, 预设, MCP 服务 and 安全红线', async () => {
+  const console = settingsConsole()
+  await settle()
+  assert.deepEqual(shown(console), ['settings'], 'the gear opens on the Settings panel')
+
+  const settingsPanel = page.slice(page.indexOf('id="panel-settings"'), page.indexOf('</main>'))
+  const groups = [...settingsPanel.matchAll(/<h2 class="group-t">([^<]+)<\/h2>/g)].map((match) => match[1])
+  assert.deepEqual(groups, ['项目目录', '预设（Preset）', 'MCP 服务', '安全红线'])
 })
 
-test('Settings Tab banner shows port, pid, command and hint on MCP port_conflict and hides when clear', async () => {
-  const conflict = {
-    state: 'conflict',
-    host: '127.0.0.1',
-    port: 4739,
-    error: {
-      code: 'port_conflict',
-      message: 'Port 4739 is already in use by PID 4242 (node).',
-      port: 4739,
-      pid: 4242,
-      command: 'node',
-      hint: 'Stop PID 4242 (node) manually to free port 4739.'
-    }
-  }
-  const console = loadConsole('settings', EMPTY_QUEUE, NO_EPISODE, { mcp: conflict })
+test('the 预设 card prints what preset.get answered, including a failed validation', async () => {
+  const console = settingsConsole()
   await settle()
+  assert.equal(text(console, 'preset-name'), 'chaoai-v3')
+  assert.equal(text(console, 'preset-version'), '1.0.0')
+  assert.match(text(console, 'preset-badge'), /校验通过/)
+  assert.match(text(console, 'preset-counts'), /6 个机器门禁/)
+  assert.match(text(console, 'preset-counts'), /2 条预设红线/)
+  assert.match(text(console, 'preset-counts'), /3 个模板/)
 
-  assert.equal(console.byId.get('mcp-conflict-banner').hidden, false)
-  assert.deepEqual(shown(console), ['settings'])
-  assert.match(console.byId.get('mcp-conflict-title').textContent, /4739/)
-  assert.match(console.byId.get('mcp-conflict-detail').textContent, /4739/)
-  assert.match(console.byId.get('mcp-conflict-detail').textContent, /4242/)
-  assert.match(console.byId.get('mcp-conflict-detail').textContent, /node/)
-  assert.match(console.byId.get('mcp-conflict-hint').textContent, /Stop PID 4242/)
-
-  // The worker posts the reading when the port frees: the banner goes away without a reload.
-  console.posts.get('mcp.status')({ state: 'listening', host: '127.0.0.1', port: 4739, url: '' })
+  const broken = settingsConsole({
+    preset: { ...PRESET, validated: false, issues: ['gates/a1-a6.json is not there'], gates: 0 }
+  })
   await settle()
+  assert.match(text(broken, 'preset-badge'), /校验有问题/)
+  assert.match(text(broken, 'preset-issues'), /a1-a6\.json is not there/)
+
+  const none = settingsConsole({ preset: null })
+  await settle()
+  assert.match(text(none, 'preset-badge'), /没有找到预设/)
+})
+
+test('MCP 服务 reads 运行中, and a conflict replaces it with a red plate and three steps', async () => {
+  const console = settingsConsole()
+  await settle()
+  assert.equal(text(console, 'mcp-address'), '127.0.0.1:4739')
+  assert.match(text(console, 'mcp-state'), /运行中/)
   assert.equal(console.byId.get('mcp-conflict-banner').hidden, true)
+
+  const conflict = settingsConsole({ mcp: CONFLICT_MCP })
+  await settle()
+  assert.equal(conflict.byId.get('mcp-conflict-banner').hidden, false)
+  assert.match(text(conflict, 'mcp-conflict-title'), /端口被占用（4739）/)
+  assert.match(text(conflict, 'mcp-conflict-detail'), /PID：9182/)
+  // The plate's own words: three Chinese steps and the apology. The worker's `hint` is an English
+  // sentence, and the panel does not print it a second time.
+  const banner = textOf(
+    page.slice(page.indexOf('id="mcp-conflict-banner"'), page.indexOf('</section>', page.indexOf('id="mcp-conflict-banner"')))
+  )
+  assert.match(banner, /结束占用该端口的进程/)
+  assert.match(banner, /重试连接/)
+  assert.match(banner, /插件不会自动抢占端口/)
+  assert.doesNotMatch(banner, /Stop PID/)
+  assert.doesNotMatch(banner, /never terminates/)
 })
 
-/** What a person reads in an element, the way the frame's `textContent` folds it. */
-function text(element) {
-  return element.textContent
-}
-
-/** The rows of one red-line or audit list: its direct children, in page order. */
-function rowsIn(list) {
-  return list.children
-}
-
-test('the Acceptance Tab always says how many Preset red lines are relaxed, including none', async () => {
-  // Zero is stated, not left blank: a person has to tell "nothing was relaxed" from "not asked".
-  const none = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW, { redLines: NO_RELAXED })
+test('安全红线 draws H1–H4 as 🔒 不可关闭 and S1–S3 as ⚠ 仅警告, with no switch on either', async () => {
+  const console = settingsConsole()
   await settle()
-  assert.match(text(none.byId.get('acceptance-relaxed')), /有 0 条 Preset 规则已放宽/)
 
-  const two = loadConsole('acceptance', EMPTY_QUEUE, AWAITING_REVIEW, { redLines: TWO_RELAXED })
-  await settle()
-  const line = text(two.byId.get('acceptance-relaxed'))
-  assert.match(line, /有 2 条 Preset 规则已放宽/)
-  assert.match(line, /no-db-drop/)
-  assert.match(line, /no-rm-tmp/)
+  const hard = console.byId.get('redline-hard').children
+  assert.equal(hard.length, 4)
+  for (const row of hard) {
+    assert.match(row.textContent, /🔒 不可关闭/)
+    assert.equal(row.descendants().some((element) => element.getAttribute('role') === 'switch'), false)
+  }
+  const soft = console.byId.get('redline-soft').children
+  assert.equal(soft.length, 3)
+  for (const row of soft) {
+    assert.match(row.textContent, /⚠ 仅警告/)
+    assert.equal(row.descendants().some((element) => element.getAttribute('role') === 'switch'), false)
+  }
+  assert.match(text(console, 'redline-boundary'), /这是网，不是沙箱/)
+  assert.match(text(console, 'redline-save-scope'), /只拦手动保存/)
 })
 
-test('the Acceptance Tab carries the relaxed count even when no Episode has reached Acceptance', async () => {
-  const console = loadConsole('acceptance', EMPTY_QUEUE, NO_EPISODE, { redLines: TWO_RELAXED })
-  await settle()
-  // The empty state stays, and the count is still there: the line is not part of either state.
-  assert.equal(console.byId.get('acceptance-empty').hidden, false)
-  assert.match(text(console.byId.get('acceptance-relaxed')), /有 2 条 Preset 规则已放宽/)
-})
-
-test('the Settings Tab draws H1–H4 and S1–S3 as locked, names the boundary, and toggles a Preset rule', async () => {
-  const console = loadConsole('settings')
+test('a Preset rule has a switch, and flipping it redraws from the worker as 已放宽', async () => {
+  const console = settingsConsole()
   await settle()
 
-  const hard = rowsIn(console.byId.get('redline-hard'))
-  assert.deepEqual(
-    hard.map((row) => row.dataset.rule),
-    ['H1', 'H2', 'H3', 'H4']
-  )
-  // A hard red line is drawn as locked and offers no switch at all.
-  assert.deepEqual(
-    hard.map((row) => row.dataset.layer),
-    ['hard', 'hard', 'hard', 'hard']
-  )
-  assert.equal(
-    hard.some((row) => row.children.some((child) => child.className === 'rule-toggle')),
-    false,
-    'a hard red line must have no switch'
-  )
-  assert.match(text(hard[0]), /locked/)
-
-  const soft = rowsIn(console.byId.get('redline-soft'))
-  assert.deepEqual(
-    soft.map((row) => row.dataset.rule),
-    ['S1', 'S2', 'S3']
-  )
-  assert.equal(
-    soft.some((row) => row.children.some((child) => child.className === 'rule-toggle')),
-    false,
-    'a soft red line warns and has no switch either'
-  )
-
-  // 「这是网，不是沙箱」 and the reason a save is only a prompt, both on screen.
-  assert.match(text(console.byId.get('redline-boundary')), /这是网，不是沙箱/)
-  assert.match(text(console.byId.get('redline-save-scope')), /只拦手动保存/)
-
-  // The one closable rule is the Preset's, and its switch reaches the worker.
-  const preset = rowsIn(console.byId.get('redline-preset'))
-  assert.equal(preset.length, 1)
-  assert.equal(preset[0].dataset.rule, 'no-db-drop')
-  const toggle = preset[0].children.find((child) => child.className === 'rule-toggle')
-  assert.ok(toggle, 'a Preset rule has a switch')
-  assert.equal(toggle.getAttribute('aria-pressed'), 'true')
+  const row = console.byId.get('redline-preset').children[0]
+  const toggle = row.descendants().find((element) => element.getAttribute('role') === 'switch')
+  assert.ok(toggle, 'a Preset rule is the one layer with a switch')
+  assert.equal(toggle.getAttribute('aria-checked'), 'true')
+  assert.match(row.textContent, /可开关/)
 
   toggle.fire('click')
   await settle()
-
-  // The request is made inside the page's own realm, so compare its fields, not its prototype.
-  const set = console.requests
-    .filter((request) => request.name === 'hooks.preset.set')
-    .map((request) => ({ name: request.name, id: request.input.id, enabled: request.input.enabled }))
-  assert.deepEqual(set, [{ name: 'hooks.preset.set', id: 'no-db-drop', enabled: false }])
-  // The Tab redraws from the answer, so the row now says the rule is relaxed.
-  const relaxedRow = rowsIn(console.byId.get('redline-preset')).find((row) => row.dataset.rule === 'no-db-drop')
-  assert.equal(relaxedRow.dataset.relaxed, 'true')
-  assert.match(relaxedRow.textContent, /已放宽/)
-  assert.match(text(console.byId.get('redline-note')), /no-db-drop is relaxed/)
+  const sent = console.requests.filter((entry) => entry.name === 'hooks.preset.set').at(-1)
+  assert.deepEqual(plain(sent.input), { id: 'no-kit-overwrite', enabled: false })
+  assert.match(text(console, 'redline-preset'), /已放宽/)
+  assert.match(text(console, 'redline-note'), /已放宽，不再拦截/)
 })
 
-test('the Settings Tab names each observed tool call, and says when there is none', async () => {
-  const console = loadConsole('settings')
+test('观察到的工具调用 is named, and an empty log says so instead of drawing a blank', async () => {
+  const console = settingsConsole()
   await settle()
+  assert.match(text(console, 'redline-audit'), /claude/)
+  assert.match(text(console, 'redline-audit'), /deliveries\/v2\/a\.json/)
+  assert.match(text(console, 'redline-audit'), /已拒绝 H1/)
 
-  const entries = rowsIn(console.byId.get('redline-audit'))
-  assert.equal(entries.length, 2)
-  assert.equal(entries[0].dataset.verdict, 'deny')
-  assert.equal(entries[0].dataset.rule, 'H1')
-  assert.match(entries[0].textContent, /deliveries\/v2\/a\.json/)
-  assert.equal(entries[1].dataset.verdict, 'pass')
-  assert.match(entries[1].textContent, /src\/x\.ts/)
-
-  // A worker that observed nothing says so instead of drawing an empty list.
-  console.setAudit({ entries: [] })
-  await console.byId.get('refresh').fire('click')
+  const quiet = settingsConsole({ audit: { entries: [] } })
   await settle()
-  assert.match(text(console.byId.get('redline-audit')), /No tool call has been observed/)
+  assert.match(text(quiet, 'redline-audit'), /还没有观察到工具调用/)
 })
 
-test('the Settings Tab says what the judgements read, so a refused force-push has a reason on screen', async () => {
-  const console = loadConsole('settings')
+test('the 项目目录 group saves and scans, and says which answer is in force', async () => {
+  const scan = { ok: true, index: INDEX.index }
+  const console = loadConsole({ tab: 'settings', scan })
   await settle()
+  assert.match(text(console, 'settings-root-source'), /还没有配置/)
 
-  const reading = text(console.byId.get('redline-cache'))
-  assert.match(reading, /episode-w/)
-  assert.match(reading, /main/)
-  assert.match(reading, /upstream: main/)
-  assert.ok(console.requests.some((request) => request.name === 'hooks.cache.get'))
+  console.byId.get('settings-root-input').value = ROOT + '/'
+  console.byId.get('settings-root-save').fire('click')
+  await settle()
+  assert.match(text(console, 'settings-root-source'), new RegExp(`来自设置 · ${ROOT}`))
+
+  console.byId.get('settings-root-scan').fire('click')
+  await settle()
+  assert.match(text(console, 'settings-root-scan-note'), /已声明 1 · 别名 1 · 自动识别 1 · 无法识别 1/)
+  assert.match(text(console, 'settings-root-note'), /找到 3 期/)
+  // Nothing about a scan writes: the request it sends names the folder and nothing else.
+  const sent = console.requests.filter((entry) => entry.name === 'index.scan').at(-1)
+  assert.deepEqual(Object.keys(plain(sent.input)), ['root'])
 })
 
-/**
- * A workspace whose branches have no upstream is drawn as a sentence, not as an empty list: a
- * branch nobody has pushed is exactly the case H4 lets through, and the reading has to say so.
- */
-test('the Settings Tab says when no branch has an upstream, instead of drawing an empty list', async () => {
-  const console = loadConsole('settings', EMPTY_QUEUE, NO_EPISODE, {
-    cache: { workspaceRoot: '/Users/apple/workspaces/episode-w', currentBranch: 'main', upstreamBranches: [] }
-  })
-  await settle()
-  assert.match(text(console.byId.get('redline-cache')), /no branch has an upstream/)
-})
+// ── the page as a document ────────────────────────────────────────────────────────────────────
 
-test('keeps the red-line area readable at 360px, switches included', () => {
-  assert.match(css, /\.redlines\s*{[^}]*width:\s*min\(100%,\s*340px\)/)
-  assert.match(css, /\.redlines\s*{[^}]*overflow-y:\s*auto/)
-  // The empty state and the live area both set display, so hidden has to outrank them.
-  assert.match(css, /\.settings-panel \[hidden\]\s*{[^}]*display:\s*none/)
-  // A long rule message wraps instead of widening the column or being cut off.
-  assert.match(css, /\.rule-match,\s*\n?\.rule-message\s*{[^}]*overflow-wrap:\s*anywhere/)
-  assert.match(css, /\.audit-entry\s*{[^}]*overflow-wrap:\s*anywhere/)
-})
-
-/**
- * The ticket's first gap: the Settings Tab is where a person names the projects folder, and the
- * page has to keep the two things above it that already worked — the port-conflict banner and the
- * red-line area with 「这是网，不是沙箱」.
- */
-test('Settings offers a projects-root field, a Save and a read-only Scan above the red-line area', async () => {
-  const input = page.match(/<input\b[^>]*id="projects-root-input"[^>]*>/)?.[0] ?? ''
-  assert.match(input, /type="text"/, 'the field is a text input a person can type a path into')
-  assert.match(page, /<button\b[^>]*id="projects-root-save"[^>]*>\s*Save\s*</)
-  assert.match(page, /<button\b[^>]*id="projects-root-scan"[^>]*>[^<]*Scan[^<]*</)
-  // The scan is the read-only one: the button says so, and nothing here promises a write.
-  assert.match(page, /<button\b[^>]*id="projects-root-scan"[^>]*>[^<]*read-only[^<]*</)
-
-  // The two blocks this ticket must not regress are still in the panel, banner first.
-  assert.ok(page.indexOf('id="mcp-conflict-banner"') < page.indexOf('id="projects-root-input"'))
-  assert.ok(page.indexOf('id="projects-root-input"') < page.indexOf('id="settings-redlines"'))
-
-  const console = loadConsole('settings')
-  await settle()
-  assert.deepEqual(console.requests.filter((request) => request.name === 'settings.projectsRoot.get').length, 1)
-  assert.match(text(console.byId.get('redline-boundary')), /这是网，不是沙箱/)
-})
-
-/**
- * Save is the write, and the line under it says which answer is in force — a person who typed a
- * path must be able to tell that from a path the environment supplied.
- */
-test('saving a projects root names where the answer now comes from', async () => {
-  const console = loadConsole('settings')
-  await settle()
-  assert.match(text(console.byId.get('projects-root-source')), /Nothing configured/)
-
-  console.byId.get('projects-root-input').value = '  /tmp/projects-fixture  '
-  console.byId.get('projects-root-save').fire('click')
-  await settle()
-
-  // The page trims what a person typed before it asks the worker to keep it.
-  assert.deepEqual(
-    console.requests
-      .filter((request) => request.name === 'settings.projectsRoot.set')
-      .map((request) => ({ path: String(request.input.path) })),
-    [{ path: '/tmp/projects-fixture' }]
-  )
-  assert.match(text(console.byId.get('projects-root-source')), /Configured · \/tmp\/projects-fixture/)
-  assert.match(text(console.byId.get('projects-root-note')), /Saved/)
-})
-
-/** The environment is the fallback, so the line has to be able to say so instead of "configured". */
-test('a root that came from the environment reads as environment, not as a saved setting', async () => {
-  const console = loadConsole('settings', EMPTY_QUEUE, NO_EPISODE, {
-    projectsRoot: { saved: null, effective: '/tmp/env-projects', source: 'environment' }
-  })
-  await settle()
-  assert.match(text(console.byId.get('projects-root-source')), /Environment · \/tmp\/env-projects/)
-  // A scan of the fallback root is allowed, so the button is never dead while a root is in force.
-  assert.equal(console.byId.get('projects-root-scan').disabled, false)
-})
-
-/**
- * The ticket's second half of the first gap: one press reads the folder and the Episodes Tab shows
- * what it found, without a second trip through the worker.
- */
-test('the read-only Scan reads the configured folder and redraws the Episodes Tab', async () => {
-  const scanned = {
-    ok: true,
-    index: {
-      root: '/tmp/projects-fixture',
-      entries: [
-        { slug: 'ep-a', kind: 'episode', confidence: 'declared', evidence: ['episode.video.json'], adoptable: true },
-        { slug: 'brand', kind: 'shared', confidence: 'guessed', evidence: ['brand'], marker: 'brand' }
-      ],
-      counts: {
-        declared: 1,
-        alias: 0,
-        guessed: 1,
-        unrecognized: 0,
-        corrected: 0,
-        episode: 1,
-        template: 0,
-        shared: 1
-      }
-    }
+test('the page declares every id console.js asks for, and no id twice', () => {
+  const asked = [...script.matchAll(/getElementById\('([^']+)'\)/g)].map((match) => match[1])
+  assert.ok(asked.length > 20, 'the script reads the page by id')
+  for (const id of asked) {
+    assert.ok(declared.has(id), `console.html must declare #${id}`)
   }
-  const console = loadConsole('episodes', EMPTY_QUEUE, NO_EPISODE, {
-    projectsRoot: { saved: '/tmp/projects-fixture', effective: '/tmp/projects-fixture', source: 'settings' }
-  })
-  await settle()
-
-  // Nothing has been scanned in this worker start, and the Tab says that instead of "no Episodes".
-  assert.equal(console.byId.get('episodes-live').hidden, true)
-  assert.match(text(console.byId.get('episodes-note')), /scan/i)
-  assert.match(page, /id="episodes-empty"[\s\S]*?No Episodes yet/)
-
-  const console2 = loadConsole('episodes', EMPTY_QUEUE, NO_EPISODE, {
-    projectsRoot: { saved: '/tmp/projects-fixture', effective: '/tmp/projects-fixture', source: 'settings' },
-    scan: scanned
-  })
-  await settle()
-  console2.byId.get('projects-root-scan').fire('click')
-  await settle()
-
-  assert.deepEqual(
-    console2.requests.filter((request) => request.name === 'index.scan').map((request) => ({ root: String(request.input.root) })),
-    [{ root: '/tmp/projects-fixture' }]
-  )
-  // The summary counts the four confidence tiers the index uses (Spec §4.8.1).
-  const summary = text(console2.byId.get('projects-root-scan-note'))
-  assert.match(summary, /1 declared/)
-  assert.match(summary, /1 guessed/)
-  // The saved root reached the input, so a person sees what will be scanned before pressing.
-  assert.equal(console2.byId.get('projects-root-input').value, '/tmp/projects-fixture')
-  // And the Episodes Tab now draws what the scan read: the empty state steps aside.
-  assert.equal(console2.byId.get('episodes-live').hidden, false)
-  assert.match(text(console2.byId.get('episodes-list')), /ep-a/)
-  assert.match(text(console2.byId.get('episodes-root')), /\/tmp\/projects-fixture/)
+  // The panel ids are read from the page, so a duplicated id would silently pick the first one.
+  const ids = [...page.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1])
+  assert.deepEqual(ids.filter((id, at) => ids.indexOf(id) !== at), [])
 })
 
-/** A scan the worker refuses is reported where a person pressed, not swallowed. */
-test('a refused scan says why, and leaves the Episodes Tab as it was', async () => {
-  const console = loadConsole('settings', EMPTY_QUEUE, NO_EPISODE, {
-    projectsRoot: { saved: null, effective: null, source: 'unset' }
-  })
-  await settle()
-  console.byId.get('projects-root-scan').fire('click')
-  await settle()
+test('the stylesheet is one token layer, and every colour a component uses comes from it', () => {
+  // The token names the design fixes, each stated once for both themes through `light-dark()`.
+  for (const token of [
+    '--ovs-canvas',
+    '--ovs-bg',
+    '--ovs-card',
+    '--ovs-border',
+    '--ovs-border-strong',
+    '--ovs-fg',
+    '--ovs-muted',
+    '--ovs-faint',
+    '--ovs-accent',
+    '--ovs-ok',
+    '--ovs-warn',
+    '--ovs-danger'
+  ]) {
+    assert.ok(css.includes(token + ':'), `the stylesheet declares ${token}`)
+  }
+  // The host blue is the accent in both themes, exactly as the design fixes it.
+  assert.match(css, /--ovs-accent: light-dark\(#2563eb, #6ea8fe\)/)
+  // And the two theme signals the frame can send are both honoured.
+  assert.match(css, /html\.dark \{/)
+  assert.match(css, /html\.light \{/)
+  assert.match(css, /html\[data-theme='dark'\]/)
+  assert.match(css, /html\[data-theme='light'\]/)
 
-  const note = text(console.byId.get('projects-root-note'))
-  assert.match(note, /index-root-missing/)
-  // Nothing was asked to scan a root the page does not have.
-  assert.deepEqual(
-    console.requests.filter((request) => request.name === 'index.scan'),
-    []
-  )
+  // The palette is stated once. A component may invent a shade of its own — the grey plate behind
+  // a missing frame, the white knob on a switch — but it may not restate a token's value: a second
+  // copy of a palette colour is how a token layer starts to rot.
+  const tokenBlock = css.slice(css.indexOf(':root {'), css.indexOf('html.dark {'))
+  const palette = new Set([...tokenBlock.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((match) => match[0].toLowerCase()))
+  assert.ok(palette.size >= 12, 'the palette really is declared in the token block')
+  const afterTokens = css.slice(css.indexOf('.nav {'))
+  const restated = [...afterTokens.matchAll(/#[0-9a-fA-F]{3,8}\b/g)]
+    .map((match) => match[0].toLowerCase())
+    .filter((value) => palette.has(value) && value !== '#fff' && value !== '#ffffff')
+  assert.deepEqual(restated, [], 'no component restates a palette colour')
+})
+
+test('the shared parts of the design are in the stylesheet: focus ring, tabular figures, no motion', () => {
+  assert.match(css, /:focus-visible \{\n  outline: 2px solid var\(--ovs-accent\)/)
+  assert.match(css, /font-variant-numeric: tabular-nums/)
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/)
+  assert.match(css, /\.frames \{\n  display: grid;\n  grid-template-columns: 1fr 1fr/)
+})
+
+test('the review desk splits at 700px and falls back to one column without overflowing', () => {
+  assert.match(css, /\.split \{\n  display: grid;\n  grid-template-columns: 1fr;/)
+  assert.match(css, /@media \(min-width: 700px\) \{\n  \.split \{\n    grid-template-columns: 260px 1fr;/)
+  // The scroll container is the column that must not widen: `min-width: 0` is what allows that.
+  assert.match(css, /\.content \{([\s\S]*?)min-width: 0;/)
+  assert.match(css, /\.shot-column|\.shot-list \{([\s\S]*?)min-width: 0;/)
+})
+
+test('neither frame reaches the network', () => {
+  for (const [name, source] of [
+    ['console.html', page],
+    ['console.js', script],
+    ['skeleton.css', css]
+  ]) {
+    assert.doesNotMatch(source, /^\s*@import/m, `${name} imports nothing`)
+    assert.doesNotMatch(source, /https?:\/\/(?!www\.w3\.org)/, `${name} names no remote origin`)
+    assert.doesNotMatch(source, /\bfetch\(|XMLHttpRequest|<\/?link[^>]+href="http/, `${name} makes no request`)
+  }
+  // The one absolute origin the frames are allowed to print is the worker's own Review Desk.
+  assert.match(script, /orca\.shell\.openExternal/)
+})
+
+test('no Copy of the design\'s four hard problems is left in the source', () => {
+  // 1. Five English Tabs (they folded onto two lines at 360px).
+  assert.doesNotMatch(page, />Episodes</)
+  assert.doesNotMatch(page, />Pipeline</)
+  // 2. The developer counters and log-shaped readings that used to be the footer. The old phrase
+  // survives in one comment that says what the footer used to look like; no template prints it.
+  assert.doesNotMatch(script, /Worker ready/)
+  assert.doesNotMatch(script, /Checked just now/)
+  assert.doesNotMatch(script, /textContent = .*unrecovered/)
+  assert.doesNotMatch(page, /unrecovered · 1 running/)
+  // 3. A sentence telling a person to fill in a field that is not there.
+  assert.doesNotMatch(page, /填好上面的路径后点一次扫描即可。<\/span>\s*<button class="btn btn-primary btn-block" type="button" data-nav="settings">填写项目目录/)
+  // 4. The old Acceptance copy that mixed two languages in one line.
+  assert.doesNotMatch(script, /Passed · /)
+  assert.doesNotMatch(script, /Awaiting review · /)
 })

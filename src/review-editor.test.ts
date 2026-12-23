@@ -249,6 +249,10 @@ class FakeElement {
     this.attributes[name] = String(value)
   }
 
+  getAttribute(name: string): string | null {
+    return name in this.attributes ? this.attributes[name] : null
+  }
+
   addEventListener(type: string, handler: (event?: unknown) => unknown): void {
     this.listeners.set(type, [...(this.listeners.get(type) ?? []), handler])
   }
@@ -298,9 +302,25 @@ function loadEpisodeFrame(initialDoc: ReviewDocument, respond?: BridgeResponder)
     'conflicts',
     'conflict-count',
     'conflict-list',
-    'document-summary',
+    'ed-rate',
+    'ed-count-pending',
+    'ed-count-fixing',
+    'ed-count-rejected',
+    'ed-count-passed',
+    'ed-shots-count',
+    'ed-notes-count',
     'shots',
     'notes',
+    'deleted-section',
+    'deleted-summary',
+    'deleted-list',
+    'preview-media',
+    'preview-caption',
+    'ed-filter-all',
+    'ed-filter-pending',
+    'ed-filter-fixing',
+    'ed-filter-rejected',
+    'ed-filter-passed',
     'note-shot',
     'note-text',
     'note-add',
@@ -314,9 +334,11 @@ function loadEpisodeFrame(initialDoc: ReviewDocument, respond?: BridgeResponder)
   const byId = new Map<string, FakeElement>()
   for (const id of ids) {
     assert.ok(EPISODE_HTML.includes(`id="${id}"`), `episode.html must declare #${id}`)
-    byId.set(id, new FakeElement('div', id))
+    const tag = id.startsWith('ed-filter-') || id === 'note-add' || id === 'rerender-plan' ? 'button' : 'div'
+    byId.set(id, new FakeElement(tag, id))
   }
   byId.get('conflicts')!.hidden = true
+  byId.get('deleted-section')!.hidden = true
 
   const document = {
     createElement(tag: string) {
@@ -449,6 +471,17 @@ test('episode.js renders shots and notes, adds/deletes/claims without renumberin
   deleteBtn!.fire('click')
   await settle()
 
+  // A deleted Note leaves the working list and lands in 已删除 (N), greyed and struck through.
+  assert.equal(
+    frame.byId.get('notes')!.children.some((row) => row.dataset.note === 'N002'),
+    false,
+    'a deleted note is not in the working list any more'
+  )
+  assert.equal(frame.byId.get('deleted-section')!.hidden, false)
+  assert.equal(frame.byId.get('deleted-summary')!.textContent, '已删除 (1)')
+  const folded = frame.byId.get('deleted-list')!.children.find((row) => row.dataset.note === 'N002')
+  assert.ok(folded, 'the deleted note keeps its id in the fold')
+
   const afterDelete = frame.changes[frame.changes.length - 1]
   const deletedNotes = afterDelete.notes as Array<Record<string, unknown>>
   assert.deepEqual(deletedNotes.map((row) => row.id), ['N001', 'N002', 'N003', 'N004'])
@@ -570,17 +603,14 @@ test('a Shot clip becomes a blob: URL built from the decoded bytes, never a serv
 
   const shotRow = frame.byId.get('shots')!.children.find((element) => element.dataset.shot === 'S01')
   assert.ok(shotRow, 'the S01 row should be drawn')
-  const show = shotRow!
-    .descendants()
-    .find((element) => element.tagName === 'button' && element.textContent === 'Show frame')
-  assert.ok(show, 'a Shot with a clip offers its frame')
-  show!.fire('click')
-  await settle()
+  assert.equal(shotRow!.children[0].getAttribute('aria-selected'), 'true', 'the first Shot is selected')
 
+  // The selected Shot's own clip is read through the bridge and drawn where the frame goes; a
+  // Shot with no clip keeps the grey plate instead of asking for bytes that are not there.
   assert.equal(frame.objectUrls.length, 1, 'one clip is one object URL')
   assert.equal(frame.objectUrls[0].type, 'video/mp4')
   assert.equal(frame.objectUrls[0].size, bytes.length)
-  const video = shotRow!.descendants().find((element) => element.tagName === 'video')
+  const video = frame.byId.get('preview-media')!.descendants().find((element) => element.tagName === 'video')
   assert.ok(video, 'the clip is drawn as a video')
   assert.ok(video!.src.startsWith('blob:'), `a clip draws from blob:, got ${video!.src}`)
 })
@@ -621,7 +651,7 @@ test('a Rerender marks only the Shots its Notes touch, neighbours included when 
     JSON.parse(JSON.stringify(onceShots.slice(1))),
     (FIXTURE_DOC.shots as Array<Record<string, unknown>>).slice(1)
   )
-  assert.equal(frame.byId.get('rerender-note')!.textContent, '1 affected · 2 untouched')
+  assert.equal(frame.byId.get('rerender-note')!.textContent, '要重渲 1 个 · 不动 2 个')
 
   // The neighbours option widens the request to the Shot either side on the timeline.
   frame.byId.get('rerender-neighbors')!.checked = true
@@ -633,7 +663,106 @@ test('a Rerender marks only the Shots its Notes touch, neighbours included when 
   assert.equal(twiceShots[0].rerender, true)
   assert.equal(twiceShots[1].rerender, true)
   assert.equal(twiceShots[2].rerender, undefined, 'S03 is two Shots away from S01')
-  assert.equal(frame.byId.get('rerender-note')!.textContent, '2 affected · 1 untouched')
+  assert.equal(frame.byId.get('rerender-note')!.textContent, '要重渲 2 个 · 不动 1 个')
+})
+
+test('a deleted note is a record: grey words, a 已删除 badge, and no button anywhere in the fold', async () => {
+  const doc: ReviewDocument = {
+    ...structuredClone(FIXTURE_DOC),
+    notes: [
+      { id: 'N001', shot: 'S01', text: '开场配音太快', status: '待改' },
+      { id: 'N002', shot: 'S02', text: '字幕晚了一帧', status: '待改', deleted: true },
+      { id: 'N003', shot: 'S03', text: '这一刀太硬', status: '待改', deleted: true }
+    ],
+    nextNote: 4
+  }
+  const frame = loadEpisodeFrame(doc)
+  await settle()
+
+  assert.equal(frame.byId.get('deleted-summary')!.textContent, '已删除 (2)')
+  assert.equal(frame.byId.get('deleted-section')!.hidden, false)
+  const rows = frame.byId.get('deleted-list')!.children
+  assert.deepEqual(rows.map((row) => row.dataset.note), ['N002', 'N003'])
+  for (const row of rows) {
+    assert.ok(row.textContent.includes('已删除'), 'the row says what it is')
+    // The whole point of the fold: a deleted note renders no control at all, so nothing on the
+    // page can claim, rerender or delete it a second time.
+    assert.deepEqual(
+      row.descendants().filter((element) => element.tagName === 'button').map((element) => element.textContent),
+      []
+    )
+  }
+  assert.equal(frame.byId.get('ed-notes-count')!.textContent, '1 条')
+})
+
+test('the pills narrow both columns, and 全部 is the only state that offers the deleted fold', async () => {
+  const doc: ReviewDocument = {
+    ...structuredClone(FIXTURE_DOC),
+    notes: [
+      { id: 'N001', shot: 'S01', text: '开场配音太快', status: '待改' },
+      { id: 'N002', shot: 'S02', text: '字幕晚了一帧', status: '改中' },
+      { id: 'N003', shot: 'S03', text: '这一刀太硬', status: '驳回' },
+      { id: 'N004', shot: 'S03', text: '已删掉的一条', status: '待改', deleted: true }
+    ],
+    nextNote: 5
+  }
+  const frame = loadEpisodeFrame(doc)
+  await settle()
+
+  const shotIds = () => frame.byId.get('shots')!.children.map((row) => row.dataset.shot)
+  const noteIds = () => frame.byId.get('notes')!.children.map((row) => row.dataset.note)
+  assert.deepEqual(shotIds(), ['S01', 'S02', 'S03'])
+  assert.deepEqual(noteIds(), ['N001', 'N002', 'N003'])
+
+  frame.byId.get('ed-filter-rejected')!.fire('click')
+  await settle()
+  assert.equal(frame.byId.get('ed-filter-rejected')!.getAttribute('aria-pressed'), 'true')
+  assert.equal(frame.byId.get('ed-filter-all')!.getAttribute('aria-pressed'), 'false')
+  assert.deepEqual(shotIds(), ['S03'], 'only the rejected Shot is listed')
+  assert.deepEqual(noteIds(), ['N003'], 'only the rejected Note is listed')
+  assert.equal(frame.byId.get('ed-count-rejected')!.textContent, '1')
+
+  frame.byId.get('ed-filter-fixing')!.fire('click')
+  await settle()
+  assert.deepEqual(shotIds(), ['S02'])
+  assert.deepEqual(noteIds(), ['N002'])
+
+  frame.byId.get('ed-filter-all')!.fire('click')
+  await settle()
+  assert.deepEqual(shotIds(), ['S01', 'S02', 'S03'])
+  assert.deepEqual(noteIds(), ['N001', 'N002', 'N003'])
+})
+
+test('the summary leads with a 通过率 and four counts, and nextNote is nowhere on screen', async () => {
+  const doc: ReviewDocument = {
+    ...structuredClone(FIXTURE_DOC),
+    shots: [
+      { id: 'S01', k0: 0, k1: 90, vo: '开场', status: 'none' },
+      { id: 'S02', k0: 90, k1: 180, vo: '手部', status: 'none' },
+      { id: 'S03', k0: 180, k1: 270, vo: '片尾', status: 'none' },
+      { id: 'S04', k0: 270, k1: 360, vo: '封面', status: 'none' }
+    ],
+    // S01 has nothing open on it, so a quarter of the Episode has passed.
+    notes: [
+      { id: 'N001', shot: 'S02', text: '字幕晚了一帧', status: '改中' },
+      { id: 'N002', shot: 'S03', text: '这一刀太硬', status: '驳回' },
+      { id: 'N003', shot: 'S04', text: '音乐结束太早', status: '待改' }
+    ],
+    nextNote: 4
+  }
+  const frame = loadEpisodeFrame(doc)
+  await settle()
+
+  assert.equal(frame.byId.get('ed-rate')!.textContent, '25%')
+  assert.equal(frame.byId.get('ed-count-pending')!.textContent, '1')
+  assert.equal(frame.byId.get('ed-count-fixing')!.textContent, '1')
+  assert.equal(frame.byId.get('ed-count-rejected')!.textContent, '1')
+  assert.equal(frame.byId.get('ed-count-passed')!.textContent, '1')
+
+  // The old summary line was `3 shots · 4 notes · nextNote 5`; a debug counter is not a reading.
+  for (const id of ['editor-phase', 'ed-shots-count', 'ed-notes-count', 'preview-caption']) {
+    assert.equal(/nextNote/.test(frame.byId.get(id)!.textContent), false, `#${id} must not print nextNote`)
+  }
 })
 
 // --- 5. parity between episode.js mergeReview and src/merge.ts ---------------------------------
